@@ -2,9 +2,10 @@
 
 A procedural Houdini model of the building site at Schiestraat 11, Rotterdam, next to the Schieblock and the train tracks to Rotterdam Centraal.
 It loads the real ground and the real buildings around the site, and fills the area we can build on with a grid of 3 × 3 × 3 m voxels.
-This is the base for the next steps (placing the functions, terraces, greenery, parking), which are not in this version.
+Then it removes the voxels that take too much sun from the neighbours, following Rotterdam's sunlight rule, and adds the parking levels under the ground.
+This is the base for the next steps (placing the functions, terraces, greenery, the parking layout), which are not in this version.
 
-Nothing is placed by hand. Change an input (the outline of the working area, the voxel size, the height, the angle) and the whole model is generated again.
+Nothing is placed by hand. Change an input (the outline of the working area, the voxel size, the height, the angle, the sunlight rule) and the whole model is generated again.
 
 ![Working area on the aerial photo](docs/working_area.png)
 
@@ -16,10 +17,13 @@ Nothing is placed by hand. Change an input (the outline of the working area, the
 2. [Files](#files)
 3. [Coordinates](#coordinates)
 4. [How the model works](#how-the-model-works)
-   - [SITE: the ground](#site-the-ground)
-   - [SURROUNDINGS: the buildings around the site](#surroundings-the-buildings-around-the-site)
-   - [VOXELS: the building volume](#voxels-the-building-volume)
-   - [SOLAR: solar envelope and sun score](#solar-solar-envelope-and-sun-score)
+   - [CONTROLS: all the inputs](#controls-all-the-inputs)
+   - [01_SITE: the ground](#01_site-the-ground)
+   - [02_SURROUNDINGS: the buildings around the site](#02_surroundings-the-buildings-around-the-site)
+   - [03_SUN_PATH: sun positions](#03_sun_path-sun-positions)
+   - [04_VOLUME: the maximum building volume](#04_volume-the-maximum-building-volume)
+   - [05_ENVELOPE: solar envelope and sun score](#05_envelope-solar-envelope-and-sun-score)
+   - [06_MASSING: the building voxels](#06_massing-the-building-voxels)
 5. [Changing the model](#changing-the-model)
 6. [Where the data comes from](#where-the-data-comes-from)
 7. [Known limits](#known-limits)
@@ -32,10 +36,11 @@ Nothing is placed by hand. Change an input (the outline of the working area, the
 2. Clone this repo, or download it as a ZIP.
 3. Open `voxels_on_site.hipnc` in Houdini.
 4. In the viewport you see:
-   - the green ground (SITE),
-   - the grey buildings around the site (SURROUNDINGS),
-   - the voxels above ground in beige, three parking levels under the ground (bike parking blue, car parking gray), and the working area outline in red, and the existing structures we protect as orange boxes (VOXELS). The parking levels are under the ground surface, so look from below or hide SITE to see them.
-5. The first time, loading takes a few seconds: Houdini reads the 27 MB height map and turns it into 160,000 polygons.
+   - the green ground (01_SITE),
+   - the grey buildings around the site (02_SURROUNDINGS),
+   - the building voxels (06_MASSING): the voxels above ground coloured by how much sun they get on 19 Feb (blue = shade, yellow = sun), three parking levels under the ground (bike parking blue, car parking gray), the working area outline in red, and the existing structures we protect as orange boxes. The parking levels are under the ground surface, so look from below or hide 01_SITE to see them.
+5. All inputs are on one node, `/obj/CONTROLS`. Click it and open its parameters: voxel size, height, grid angle, parking levels, the sunlight rule, colours. Change a value and everything updates.
+6. The first time, loading takes a few seconds: Houdini reads the 27 MB height map and turns it into 160,000 polygons.
 
 All file paths in the Houdini file start with `$HIP` (= the folder the `.hipnc` file is in). Keep the `data` folder next to the `.hipnc` file and it works on any computer.
 
@@ -53,6 +58,7 @@ data/
     page_000.json ... page_011.json   3D BAG data (CityJSON) as downloaded from the 3D BAG API
     convert_3dbag_to_obj.py          script that turns these pages into surroundings_3dbag.obj
 docs/
+  constraints.md                  numbers and constraints: course brief, the sunlight rule, zoning, our own assumptions, with sources
   working_area.png                the working area on the aerial photo
   site_sync_check.png             check that the height map lines up with the 3D BAG buildings
 ```
@@ -77,17 +83,49 @@ To go from Houdini to RD: `RD x = 92247.5 + X`, `RD y = 437869.7 − Z`.
 
 ## How the model works
 
-The file has five objects at `/obj`. SITE, SURROUNDINGS, VOXELS and SOLAR each end in an `OUT_...` null node.
+The file has seven objects at `/obj`: the `CONTROLS` node and six stages, numbered in the order they run. Each stage ends in an `OUT_...` null node, and the next stage reads that node with an Object Merge. (05_ENVELOPE and 06_MASSING also read a few inner nodes of 04_VOLUME: `plot_volume`, `working_area`, `all_protected_boxes`.)
 
 ```
-/obj/SITE           ground (height map)               -> OUT_SITE
-/obj/SURROUNDINGS   buildings around the site (3D BAG) -> OUT_SURROUNDINGS
-/obj/VOXELS         working area + voxels              -> OUT_VOXELS
-/obj/Sun_Path       sun positions for every hour of the year (CSV)
-/obj/SOLAR          solar envelope + sun score per voxel -> OUT_SOLAR
+/obj/CONTROLS          every input of the model (spare parameters)
+/obj/01_SITE           ground (height map)                         -> OUT_SITE
+/obj/02_SURROUNDINGS   buildings around the site (3D BAG)          -> OUT_SURROUNDINGS
+/obj/03_SUN_PATH       sun positions for every hour of the year    -> OUT_SUN_PATH
+/obj/04_VOLUME         working area + voxels + parking levels      -> OUT_VOLUME
+/obj/05_ENVELOPE       solar envelope (Rotterdam rule) + sun score -> OUT_ENVELOPE
+/obj/06_MASSING        envelope + parking = building voxels, stats -> OUT_BUILDING_VOXELS
 ```
 
-### SITE: the ground
+Colours in the networks: **yellow** = input (a file, an Object Merge, a curve, a box), **blue** = an `OUT_` node (read by the next stage), **purple** = preview only (nothing downstream reads it).
+Every object has a sticky note and coloured boxes that say what the nodes do.
+
+### CONTROLS: all the inputs
+
+`/obj/CONTROLS` is an empty null node. Its parameters (in folders) are the inputs of the whole model. The code in the other nodes reads them, so you never have to open the code to change a number.
+
+| Folder | Parameter | Default | What it does |
+|---|---|---|---|
+| 04 Volume | `voxel_size` | 3 m | size of one voxel |
+| | `max_height` | 60 m | maximum building height (20 floors) |
+| | `grid_angle` | 17.5° | turn of the grid (and of the protection boxes) |
+| | `bike_levels`, `car_levels` | 1, 2 | parking levels under the ground |
+| 03 Sun Path | `min_sun_elevation` | 0° | sun positions at or below this height are ignored |
+| 05 Envelope | `first_day`, `last_day` | 50, 50 | period of the sun score (50 = 19 Feb) |
+| | `rule_day` | 264 | test day of the Rotterdam rule (21 Sep) |
+| | `rule_hours` | 2 | hours of sun a neighbour must keep |
+| | `rule_distance_factor` | 3 | neighbours up to this many times our height are tested |
+| | `rule_max_distance` | 500 m | upper limit of that distance |
+| | `rule_step_minutes` | 10 | time step for the sun on the test day |
+| | `rule_max_loss` | 15 % | a point below the norm is accepted if it loses less than this share of its sun (step 2 of the rule) |
+| | `rule_height_factor` | 1.5 | the rule applies when we are taller than this × the surrounding height |
+| | `rule_surround_radius` | 1 | radius for the surrounding height, × our height |
+| | `rule_min_wall_width` | 2 m | smaller walls get no test point |
+| | `rule_ground_tolerance` | 0.1 m | a wall counts as ground level when its bottom is this close to the ground |
+| 06 Massing | `colour_mode` | sun ratio | colour the voxels by type or by sun ratio |
+| | `area_per_bike`, `area_per_car` | 0.95, 30 m² | gross area per parking space |
+
+Not everything is on CONTROLS. The working area outline and the protection boxes are still edited in 04_VOLUME (see [Changing the model](#changing-the-model)), and the colours are still in the code.
+
+### 01_SITE: the ground
 
 ```
 load_site_tif -> crop_to_surroundings -> fill_building_holes -> make_lighter_2m -> to_polygons -> ground_green -> OUT_SITE
@@ -114,13 +152,14 @@ These numbers were found by matching the image with the 3D BAG buildings. In the
 
 **`to_polygons`** (Convert HeightField) turns the height field into polygons (400 × 400 cells = 160,000 polygons), and **`ground_green`** colours them green.
 
-### SURROUNDINGS: the buildings around the site
+### 02_SURROUNDINGS: the buildings around the site
 
 ```
-load_3dbag_buildings -> light_grey -> buildings_and_ground -> OUT_SURROUNDINGS
+load_3dbag_buildings -> light_grey -> number_building_parts -> mark_ground_surfaces -> building_ground -> OUT_SURROUNDINGS
 ```
 
 **`load_3dbag_buildings`** (File) loads `data/surroundings_3dbag.obj`: all 3D BAG buildings within about 400 m, at LoD 2.2 (with roof shapes), already in the local coordinates above. **`light_grey`** colours them grey.
+05_ENVELOPE also uses these buildings: they are what the sun rays hit.
 
 How the OBJ is made (`data/3dbag/convert_3dbag_to_obj.py`, run with `python3 convert_3dbag_to_obj.py` in that folder):
 
@@ -129,30 +168,52 @@ How the OBJ is made (`data/3dbag/convert_3dbag_to_obj.py`, run with `python3 con
 3. For every building it takes the LoD 2.2 geometry and writes each surface (outer ring only) as one OBJ face.
 4. While writing, it moves each point to the local system: `X = x − 92247.5`, `Y = height (NAP)`, `Z = −(y − 437869.7)`.
 
-### VOXELS: the building volume
+### 03_SUN_PATH: sun positions
 
 ```
-working_area ──> make_voxel_grid ──> inside_plot ──> keep_inside_plot ──> in_protected_box ──> delete_protected ──> add_parking_levels ──> cube_on_every_point ──> voxels_and_plot ──> OUT_VOXELS
-     │                                   ▲                                       ▲                                                                ▲                      ▲
-     └──> plot_volume ───────────────────┘                                       │                                             one_voxel_cube ────┘                      │
-     └──> plot_red ──────────────────────────────────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────┤
-                                                                                  │                                                                                       │
-protect_ramp ────┐                                                                │                                                                                       │
-protect_parking ─┼──> all_protected_boxes ────────────────────────────────────────┘                                                                                       │
-protect_kiosk ───┤            └──> protected_orange ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+read_sun_csv -> to_sky_positions -> remove_low_sun -> OUT_SUN_PATH
+```
+
+This object comes from the BK solar envelope workshop. It makes one point per sunny hour of the year, with `day` (1 = 1 Jan) and `hour`.
+
+- **`read_sun_csv`** (Python) reads `data/SunEarthTools_AnnualSunPath_2019_1575987141211.csv` (SunEarthTools, Rotterdam). The file path is written directly in the code (line 15). The workshop's second reader for The Hague was removed.
+- **`to_sky_positions`** (Wrangle) turns elevation and azimuth into a point on a sphere around the origin. Only the direction from the origin matters; the radius (100 m) is just for display.
+- **`remove_low_sun`** (Wrangle) deletes the sun positions at or below `min_sun_elevation` on CONTROLS (default 0°). The CSV has 84 hours a year with the sun on or below the horizon (the workshop note says "the sun is sinking below 0"). Rays towards such a sun are almost flat and make shadows hundreds of metres long. 4,414 points are left.
+
+`OUT_SUN_PATH` is read by 05_ENVELOPE.
+
+### 04_VOLUME: the maximum building volume
+
+*(was VOXELS)* This stage makes the largest building we could have: voxels in the working area, without the existing structures, plus the parking levels. The next stages cut it back.
+
+```
+working_area ──> make_voxel_grid ──> inside_plot ──> keep_inside_plot ──> in_protected_box ──> delete_protected ──> add_parking_levels ──> OUT_VOLUME
+     │                                   ▲                                       ▲
+     └──> plot_volume ───────────────────┘                                       │
+                                                                                 │
+protect_ramp ────┐                                                               │
+protect_parking ─┼──> all_protected_boxes ───────────────────────────────────────┘
+protect_kiosk ───┤
 protect_track_building ┘
+
+preview only (purple), nothing downstream reads it:
+
+add_parking_levels ──> cube_on_every_point ──> voxels_and_plot ──> PREVIEW_VOLUME
+                                ▲                   ▲   ▲
+                 one_voxel_cube ┘      plot_red ─────┘   └───── protected_orange
 ```
 
 **1. `working_area`** (Curve) is the outline of the area we build on, as a closed curve on the ground (Y = 0). It is the **whole plot we are given**: the cadastral parcels of the open plot (Kadaster, about 8,266 m², without the Biergarten, which has to stay), plus the low building next to the train tracks in the north-east corner (the Kadaster outline had a notch around it; the outline now runs straight along the tracks from (88.0, 20.6) to (111.2, 26.9), so we can build over that building too). Total about **8,437 m²**. The existing structures on the plot are not cut out of the outline; they are protected with boxes instead (see `protect_*` below), so we can build on top of them. The Kadaster corners (east, north in metres from the origin) are in `project/data/plot/plot_outline.json`; the curve uses them without the three notch corners (90.8, 12.6), (105.6, 17.2) and (110.9, 22.7).
 
 (Before 26 Nov 2026 the working area was a smaller outline of about 4,640 m², cut along the car ramp and the parking lot.)
 
-**2. `make_voxel_grid`** (Python) makes one **point** for the centre of every voxel. Its inputs are at the top of the code:
+**2. `make_voxel_grid`** (Python) makes one **point** for the centre of every voxel. Its inputs are at the top of the code, and they now come from CONTROLS:
 
 ```python
-VOXEL_SIZE = 3.0    # metres; one voxel = one 3x3x3 m block (3 m ~ one storey)
-HEIGHT = 60.0       # max building height (m) -> 20 floors
-ANGLE = 17.5        # degrees; turn of the grid so it follows the streets south of the site
+controls = hou.node("/obj/CONTROLS")            # all inputs live on /obj/CONTROLS
+VOXEL_SIZE = controls.evalParm("voxel_size")   # metres; one voxel = one room-sized block (3 m ~ one storey)
+HEIGHT = controls.evalParm("max_height")       # max building height (m) -> floors = HEIGHT / VOXEL_SIZE
+ANGLE = controls.evalParm("grid_angle")        # degrees; turn of the grid so it follows the streets south of the site
 ABOVE_GROUND_COLOUR = (0.85, 0.82, 0.75)   # neutral beige, so the parking levels stand out
 ```
 
@@ -168,9 +229,9 @@ What the code does, step by step:
    - `Cd`: the colour `ABOVE_GROUND_COLOUR` (beige), so the blue and gray parking levels stand out.
 6. It stores `voxel_size` on the geometry (Detail attribute), so other nodes can read it.
 
-The grid covers the rectangle around the working area, so there are more voxels than needed. The next nodes remove the ones outside.
+The grid covers the rectangle around the working area, so there are more voxels than needed (32,500). The next nodes remove the ones outside.
 
-**3. `plot_volume`** (PolyExtrude) pushes the working area outline 100 m up and closes it at the bottom. The result is a tall closed solid in the shape of the working area. 100 m is just "higher than any building", so it works as a cutter.
+**3. `plot_volume`** (PolyExtrude) pushes the working area outline up and closes it at the bottom. The result is a tall closed solid in the shape of the working area. It works as a cutter, and 05_ENVELOPE also uses it to know which walls are on our own plot. Its height is `max_height + voxel_size` (63 m at the defaults), so it always reaches above the top voxels. (It used to be a fixed 100 m. With a `max_height` above 100 m, the voxels above 100 m were silently dropped.)
 
 **4. `inside_plot`** (Group Create) puts every voxel point that lies **inside** `plot_volume` in the group `inside_plot` (Bounding Type: Bounding Object, with `plot_volume` on its second input). A voxel counts as inside when its centre is inside.
 
@@ -187,24 +248,25 @@ The grid covers the rectangle around the working area, so there are more voxels 
 
 Each box has these parameters (click the node):
 
-- **Size**: length along the grid, height, width across the grid. The length and width are the size of the structure **plus 1.5 m (half a voxel) on every side**. The test looks at voxel centres, so this margin makes sure every voxel that touches the structure is removed.
+- **Size**: length along the grid, height, width across the grid. The length and width are the size of the structure **plus half a voxel (`voxel_size` / 2) on every side**. The test looks at voxel centres, so this margin makes sure every voxel that touches the structure is removed.
 - **Center**: x (east), y (= half the height, so the box stands on the ground), z (south).
-- **Rotate**: Y = 17.5, the same `ANGLE` as the voxel grid, so the box edges line up with the voxels.
+- **Rotate**: Y follows `grid_angle` on CONTROLS (17.5 at the defaults), the same angle as the voxel grid, so the box edges line up with the voxels.
 
 Then:
 
 - **`all_protected_boxes`** (Merge) puts the boxes together.
 - **`in_protected_box`** (Group Create) puts every voxel point that lies inside one of the boxes in the group `protected` (Bounding Type: Bounding Object, the boxes on its second input). It works the same way as `inside_plot`.
-- **`delete_protected`** (Blast) deletes the points in `protected`: **1,270 voxels**.
-- **`protected_orange`** (Color) colours the boxes orange and sends them to `voxels_and_plot`, so you see what is protected.
+- **`delete_protected`** (Blast) deletes the points in `protected`: **1,270 voxels**. 17,570 voxels are left.
+- **`protected_orange`** (Color) colours the boxes orange, so you see what is protected (preview).
 
 This happens **before** `add_parking_levels`, so there is no underground parking under the existing structures (their foundations stay untouched).
 
-**6. `add_parking_levels`** (Python) adds parking levels **under** the ground, with the same footprint as the ground floor. Its inputs are at the top of the code:
+**6. `add_parking_levels`** (Python) adds parking levels **under** the ground, with the same footprint as the ground floor. Its inputs are at the top of the code (the number of levels comes from CONTROLS):
 
 ```python
-BIKE_LEVELS = 1                 # number of bike parking levels
-CAR_LEVELS = 2                  # number of car parking levels (under the bike parking)
+controls = hou.node("/obj/CONTROLS")                 # all inputs live on /obj/CONTROLS
+BIKE_LEVELS = int(controls.evalParm("bike_levels"))  # number of bike parking levels
+CAR_LEVELS = int(controls.evalParm("car_levels"))    # number of car parking levels (under the bike parking)
 BIKE_COLOUR = (0.2, 0.4, 1.0)   # blue
 CAR_COLOUR = (0.5, 0.5, 0.5)    # gray
 ```
@@ -215,11 +277,92 @@ CAR_COLOUR = (0.5, 0.5, 0.5)    # gray
 
 Together with the floors above ground that gives **19,232 voxels**. The lowest level has its centre at Y = −7.5 m.
 
-**`building_stats`** (Python, a side branch, not shown in the viewport) is one table with simple numbers about the building. Input 1 is `add_parking_levels` (the voxels), input 2 is `working_area` (the outline). Inputs at the top of the code:
+**`OUT_VOLUME`** (Null) is the end of the stage: the voxel points with `floor`, `orient`, `Cd` and the groups `bike_parking` and `car_parking`. 05_ENVELOPE and 06_MASSING read it.
+The building stats table moved to 06_MASSING, because it has to count the voxels that are left after the envelope.
+
+**7. `one_voxel_cube`** (Box) is one cube. Its size is not typed in: it reads `voxel_size` from `make_voxel_grid` with the expression `detail("../make_voxel_grid", "voxel_size", 0)`, so the cubes always have the same size as the voxels and touch each other.
+
+**8. `cube_on_every_point`** (Copy to Points) puts one cube on every voxel point. It uses the `orient` attribute to turn each cube with the grid, and copies `Cd` and `floor` from the points onto the cubes.
+
+**9. `plot_red`** colours the working area outline red, and **`voxels_and_plot`** (Merge) puts the cubes, the outline and the orange protection boxes together. **`PREVIEW_VOLUME`** is the end of this chain (it was `OUT_VOXELS`). Steps 7 to 9 are only a preview of the maximum volume, in purple. Nothing downstream reads them. The model shows the cubes of 06_MASSING instead.
+
+### 05_ENVELOPE: solar envelope and sun score
+
+*(was SOLAR)* This stage cuts the maximum volume back so the neighbours keep their sun, and gives every voxel that is left a sun score.
+
+The rule is Rotterdam's "Afwegingskader bezonning" (2021): neighbouring dwellings must keep at least 2 hours of sun on 21 September. The rule, its sources and our assumptions are in [`docs/constraints.md`](docs/constraints.md) (section 2). Here is how the nodes do it.
+
+```
+in_voxels ──> above_ground ──> count_before_envelope ───────────────────────────────> choose_voxels_to_remove ──> inside_rotterdam_envelope ──> drop_remove_flag ──> sun_score ──> OUT_ENVELOPE
+                                        │                                                      ▲
+                                        └──> voxel_ids ──> voxel_cubes ──┐                     │
+                                                rule_cube ───────────────┤                     │
+                                                                         ▼                     │
+start_empty ──> surrounding_height ──> neighbour_facade_points ──> facade_sun_hours ───────────┘
+                                                                         ▲   │
+                                                   in_sun ──> rule_day_sun   └──> facade_status_colour ──> facade_markers ──> PREVIEW_FACADE_POINTS
+```
+
+`surrounding_height` and `neighbour_facade_points` read `in_buildings` and `in_plot`; `facade_sun_hours` and `sun_score` also read `in_buildings`.
+
+**Inputs.** `in_voxels`, `in_sun`, `in_buildings` and `in_plot` (Object Merge) read `04_VOLUME/OUT_VOLUME`, `03_SUN_PATH/OUT_SUN_PATH`, `02_SURROUNDINGS/OUT_SURROUNDINGS` and `04_VOLUME/OUT_PLOT`. Nothing in the other objects is changed.
+
+**Before the rule.**
+
+- `above_ground` (Blast) removes the parking levels (`floor < 0`): 17,570 voxels are left.
+- `count_before_envelope` (Wrangle) stores that number as `voxels_before_envelope`, for the stats table.
+
+**The Rotterdam rule, in four steps.**
+
+1. `surrounding_height` (Wrangle) checks whether the rule applies. The rule applies when our building is taller than `rule_height_factor` (1.5) × the average height of the existing buildings within `rule_surround_radius` (1) × our height. Buildings as high as ours or higher are left out of the average, as the rule says. Each building's height is its roof above its own ground (both from 3D BAG), and the average is weighted by footprint. At the defaults the average is **15.6 m** (23 buildings), so the rule applies above 23.5 m, and it applies to our 60 m. If it does not apply, no voxels are removed.
+2. `neighbour_facade_points` (Wrangle) puts one test point on every ground-level wall of the neighbouring buildings, in the middle of the wall and 0.75 m above the ground. Rotterdam measures the sun at this place on the first dwelling floor. A wall counts as ground level when its bottom is within `rule_ground_tolerance` (0.1 m) of the building's ground from 3D BAG (computed in 02_SURROUNDINGS). It skips walls narrower than `rule_min_wall_width`, party walls (walls with another building right in front of them), walls on our own plot, and walls farther away than `rule_distance_factor` × `max_height` (at most `rule_max_distance`), which is 180 m at the defaults. At the defaults there are **573 test points**.
+3. `rule_day_sun` (Wrangle) makes the sun positions on `rule_day` every `rule_step_minutes` (10 minutes, 73 steps from sunrise to sunset) by turning the CSV's hourly sun directions around the earth's axis. `facade_sun_hours` (Wrangle) checks every test point at every step. The sun must be in front of the wall, and a ray to the sun must not hit a neighbour; otherwise the point has no sun at that step anyway. If the way is free, it casts the ray against `voxel_cubes` (one cube per voxel; each cube face carries its voxel number `vox` from `voxel_ids`) and writes down which of our voxels block that step. Hours are summed over the day; they do not have to be consecutive, as in the rule.
+4. `choose_voxels_to_remove` (Python) makes every point keep at least `rule_hours` hours. Step 2 of the rule accepts a point that ends below the norm if it loses less than `rule_max_loss` (15 %) of the sun it had. The code repeatedly fixes the point that is cheapest to fix (the fewest blocking voxels), then checks all the others again. The voxels it picks are marked, `inside_rotterdam_envelope` (Blast) deletes them, and `drop_remove_flag` removes the marker.
+
+At the defaults, 24 of the 573 test points need space and **1,261 voxels** are removed: 17,570 become **16,309**. 295 test points get less than 2 hours even without our building (walls that face away from the sun, or are shaded by other buildings). These numbers are in the stats table in 06_MASSING and as Detail attributes on `choose_voxels_to_remove`.
+
+**`PREVIEW_FACADE_POINTS`** (purple, display flag off) shows the test points as small spheres: grey = under the norm even without us, green = fine, orange = we had to give sun back. Turn on its display flag to see them.
+
+**Sun score.** `sun_score` (Wrangle) works on the voxels that are left. For every sunny hour between `first_day` and `last_day` (both 50 = 19 Feb by default) it casts a ray toward the sun. Output per voxel: `sun_hours` (hours not blocked) and `sun_ratio` (sun_hours / sunny hours in the period). The envelope tests 21 Sep and the score uses 19 Feb by default; both days are on CONTROLS.
+
+**`OUT_ENVELOPE`** (Null) is the end of the stage: the voxels above ground that are left, with `sun_hours` and `sun_ratio`. 06_MASSING reads it.
+
+Limits and next steps:
+
+- The sun score only counts shadows from the neighbours, not from our own voxels.
+- To see the score, set *Colour Voxels By* to sun ratio on CONTROLS (06 Massing), or check the numbers in the Geometry Spreadsheet on `sun_score` (Points).
+- To loosen the envelope: lower `rule_hours` or `rule_distance_factor`, or raise `rule_max_loss`. To make it stricter: the opposite. `rule_step_minutes` sets the time resolution (60 gives the CSV's hourly steps).
+
+### 06_MASSING: the building voxels
+
+*(new)* This stage is the building as it is now: the voxels that are left after the envelope, plus the parking levels under the ground. The next stages (placing the functions, circulation) should read **`OUT_BUILDING_VOXELS`**.
+
+```
+in_envelope ──────────────────────────────┐
+in_volume ──> parking_only ──> parking_has_no_sun ──> envelope_and_parking ──> colour_voxels ──> OUT_BUILDING_VOXELS ──┬──> building_stats <── in_working_area
+                                                                                                                     │
+                                         preview only (purple):                                                      └──> cube_on_every_point ──┐
+                                         one_voxel_cube ─────────────────────────────────────────────────────────────────────┘                 │
+                                         in_working_area ──> plot_red ───────────────────────────────────────────────────────────────────────┼──> cubes_plot_protected ──> OUT_MASSING
+                                         in_protected_boxes ──> protected_orange ─────────────────────────────────────────────────────────────┘
+```
+
+**Inputs.** `in_envelope` (`05_ENVELOPE/OUT_ENVELOPE`), `in_volume` (`04_VOLUME/OUT_VOLUME`), `in_working_area` (`04_VOLUME/OUT_WORKING_AREA`) and `in_protected_boxes` (`04_VOLUME/OUT_PROTECTED_BOXES`) are Object Merges.
+
+**Building voxels.**
+
+- `parking_only` (Blast) keeps only the parking levels of `in_volume` (`floor < 0`). The envelope does not touch them, because they are under the ground.
+- `parking_has_no_sun` (Wrangle) gives them `sun_hours` = 0 and `sun_ratio` = 0, so they have the same attributes as the other voxels.
+- `envelope_and_parking` (Merge) puts both together: 16,309 + 1,662 = **17,971 voxels**.
+- `colour_voxels` (Wrangle) colours the voxels above ground by `colour_mode` on CONTROLS: *type* keeps the colours from 04_VOLUME (beige above ground, blue bikes, gray cars), *sun ratio* (the default) goes from blue (no sun) to yellow (full sun). The parking levels keep their type colour in both modes.
+- **`OUT_BUILDING_VOXELS`** (Null) is the end of the chain: one point per voxel with `floor`, `orient`, `Cd`, `sun_hours`, `sun_ratio` and the groups `bike_parking` and `car_parking`.
+
+**`building_stats`** (Python, a side branch) is the table with simple numbers about the building. It used to be in the VOXELS object, but there it counted the voxels before the envelope. Input 1 is `OUT_BUILDING_VOXELS` (the voxels), input 2 is `in_working_area` (the outline). Inputs at the top of the code, now from CONTROLS:
 
 ```python
-AREA_PER_BIKE = 0.95   # m2, two-tier bike racks
-AREA_PER_CAR = 30.0    # m2, garage with an irregular outline
+controls = hou.node("/obj/CONTROLS")                 # all inputs live on /obj/CONTROLS
+AREA_PER_BIKE = controls.evalParm("area_per_bike")   # m2, two-tier bike racks
+AREA_PER_CAR = controls.evalParm("area_per_car")     # m2, garage with an irregular outline
 ```
 
 These are rough gross areas per parking space, including aisles, ramps and cores. The code:
@@ -235,67 +378,61 @@ Click the node and open the Geometry Spreadsheet (Points):
 | stat | value | unit |
 |---|---|---|
 | working area | 8,436.6 | m2 |
-| footprint | 4,986 | m2 |
+| footprint | 4,383 | m2 |
 | floors above ground | 20 | floors |
 | building height | 60 | m |
 | parking levels under ground | 3 | levels |
-| gross floor area above ground | 158,130 | m2 |
+| gross floor area above ground | 146,781 | m2 |
 | bike spaces | 5,248 | bikes |
 | car spaces | 332 | cars |
 | voxel size | 3 | m |
+| voxels above ground before envelope | 17,570 | voxels |
+| voxels above ground after envelope | 16,309 | voxels |
+| kept by envelope | 92.82 | % |
+| surrounding height (average within 1x our height) | 15.64 | m |
+| sun rule applies above | 23.46 | m |
+| sun rule applies (1 = yes) | 1 | |
+| neighbour facades tested | 573 | points |
+| facades below the norm even without us | 295 | points |
+| facades that needed space | 24 | points |
+| voxels removed by the sun rule | 1,261 | voxels |
 
-**7. `one_voxel_cube`** (Box) is one cube. Its size is not typed in: it reads `voxel_size` from `make_voxel_grid` with the expression `detail("../make_voxel_grid", "voxel_size", 0)`, so the cubes always have the same size as the voxels and touch each other.
+The footprint is smaller than the full volume because the envelope also removes some ground-floor voxels. The parking numbers do not change: the parking levels are not cut by the envelope.
 
-**8. `cube_on_every_point`** (Copy to Points) puts one cube on every voxel point. It uses the `orient` attribute to turn each cube with the grid, and copies `Cd` and `floor` from the points onto the cubes.
-
-**9. `plot_red`** colours the working area outline red, and **`voxels_and_plot`** (Merge) puts the cubes, the outline and the orange protection boxes together. **`OUT_VOXELS`** is the end of the chain.
-
-### SOLAR: solar envelope and sun score
-
-```
-in_voxels -> above_ground -> solar_envelope -> inside_envelope -> sun_score -> OUT_SOLAR
-```
-
-- `Sun_Path` (object, from the BK solar envelope workshop) reads `data/SunEarthTools_AnnualSunPath_2019_1575987141211.csv` (SunEarthTools, Rotterdam) and makes one point per sunny hour of the year, with `day` (1 = 1 Jan) and `hour`. The file path is written directly in the code of `read_csv_sun_path1` (line 15). The workshop's second reader for The Hague was removed.
-- `in_voxels`, `in_sun`, `in_buildings`, `in_plot` (Object Merge) read the voxel points from `VOXELS/add_parking_levels`, the sun path, the 3D BAG buildings from `SURROUNDINGS/light_grey` and `VOXELS/plot_volume`. Nothing in VOXELS is changed.
-- `above_ground` (Blast) removes the parking levels (`floor < 0`): about 17,500 voxels are left.
-- `solar_envelope` (Wrangle): for every sunny hour on `TEST_DAY` (50 = 19 Feb, the TNO test day) it casts a ray from the voxel away from the sun. If it hits a neighbouring building (facade or roof) that had sun at that moment, `shades_neighbours` goes up by 1. Buildings on our own plot are ignored.
-- `inside_envelope` (Blast) deletes every voxel with `shades_neighbours > 0`. About 6,000 voxels are left; the upper floors are removed, because the low winter sun makes their shadows very long.
-- `sun_score` (Wrangle): for every sunny hour between `FIRST_DAY` and `LAST_DAY` (now both 50, so only 19 Feb) it casts a ray toward the sun. Output per voxel: `sun_hours` (hours not blocked) and `sun_ratio` (sun_hours / sunny hours that day; 19 Feb has 11). `sun_hours >= 2` meets the light TNO norm.
-- `OUT_SOLAR` (Null) is the end of the chain. Read the results here, for example in the growing algorithm: `/obj/SOLAR/OUT_SOLAR`.
-
-Limits and next steps:
-
-- The envelope is strict: one lost hour on any neighbour is enough to delete a voxel, and roofs count too. TNO only asks that windows keep 2 hours. To loosen it: skip roofs in `solar_envelope`, or change the Blast in `inside_envelope` to `@shades_neighbours>1` or `>2`.
-- The sun score only counts shadows from the neighbours, not from our own voxels.
-- No visualisation yet; check the numbers in the Geometry Spreadsheet on `sun_score` (Points).
+**Preview (purple).** `one_voxel_cube` (Box, its size is read from `OUT_BUILDING_VOXELS` like in 04_VOLUME) and `cube_on_every_point` (Copy to Points) put a cube on every building voxel. `plot_red` colours the working area outline red, `protected_orange` colours the protection boxes orange, and `cubes_plot_protected` (Merge) puts everything together. **`OUT_MASSING`** is the end of this chain and the node you see in the viewport. Nothing reads it.
 
 ---
 
 ## Changing the model
 
-Everything below updates the whole model automatically.
+Everything below updates the whole model automatically. Most inputs are on `/obj/CONTROLS`.
 
 | What | Where | How |
 |---|---|---|
-| The area we build on | `VOXELS/working_area` | Select the node, press Enter in the viewport and drag the points, or type new coordinates in the *Coordinates* parameter (`x,0,z` per point; z = minus north). |
-| Voxel size | `VOXELS/make_voxel_grid` → `VOXEL_SIZE` | e.g. 1.5 for half-size voxels (8 × more voxels). The cubes follow automatically. |
-| Building height | `VOXELS/make_voxel_grid` → `HEIGHT` | number of floors = `HEIGHT / VOXEL_SIZE` |
-| Direction of the grid | `VOXELS/make_voxel_grid` → `ANGLE` | 0 = aligned with east-west; 17.5 = along the streets |
-| Protect an existing structure | `VOXELS/protect_ramp`, `protect_parking`, `protect_kiosk`, `protect_track_building` | Change *Size* / *Center* of the box, or drag it in the viewport (select the node, press Enter). The voxels inside update automatically. |
-| Add a protected structure | `VOXELS/all_protected_boxes` | Copy one of the `protect_*` boxes (Ctrl+C, Ctrl+V), set its size and centre, and wire it into `all_protected_boxes`. |
-| Stop protecting one | `VOXELS/all_protected_boxes` | Disconnect its box from the merge (or bypass the box node). |
-| Parking levels | `VOXELS/add_parking_levels` → `BIKE_LEVELS`, `CAR_LEVELS` | number of bike levels (top) and car levels (below them) under the ground |
-| Area per parking space | `VOXELS/building_stats` → `AREA_PER_BIKE`, `AREA_PER_CAR` | m² per space, including aisles and ramps |
-| Colours | `make_voxel_grid` → `ABOVE_GROUND_COLOUR`, `add_parking_levels` → `BIKE_COLOUR`, `CAR_COLOUR` | RGB values from 0 to 1 |
-| Solar test day | `SOLAR/solar_envelope` → `TEST_DAY` | day of the year (1 = 1 Jan); 50 = 19 Feb, the TNO test day |
-| How strict the envelope is | `SOLAR/inside_envelope` → *Group* | `@shades_neighbours>0` = no lost sun hour allowed; `>1` or `>2` allows 1 or 2 |
-| Period of the sun score | `SOLAR/sun_score` → `FIRST_DAY`, `LAST_DAY` | 50 to 50 = 19 Feb only (fast); 50 to 294 = 19 Feb to 21 Oct (slower) |
+| The area we build on | `04_VOLUME/working_area` | Select the node, press Enter in the viewport and drag the points, or type new coordinates in the *Coordinates* parameter (`x,0,z` per point; z = minus north). |
+| Voxel size | `CONTROLS` → `voxel_size` | e.g. 1.5 for half-size voxels (8 × more voxels, and the envelope gets slower). The cubes follow automatically. |
+| Building height | `CONTROLS` → `max_height` | number of floors = `max_height / voxel_size`. The plot cutter and the test distance of the sunlight rule follow. |
+| Direction of the grid | `CONTROLS` → `grid_angle` | 0 = aligned with east-west; 17.5 = along the streets. The protection boxes turn with it. |
+| Protect an existing structure | `04_VOLUME/protect_ramp`, `protect_parking`, `protect_kiosk`, `protect_track_building` | Change *Size* / *Center* of the box, or drag it in the viewport (select the node, press Enter). The voxels inside update automatically. |
+| Add a protected structure | `04_VOLUME/all_protected_boxes` | Copy one of the `protect_*` boxes (Ctrl+C, Ctrl+V), set its size and centre, and wire it into `all_protected_boxes`. |
+| Stop protecting one | `04_VOLUME/all_protected_boxes` | Disconnect its box from the merge (or bypass the box node). |
+| Parking levels | `CONTROLS` → `bike_levels`, `car_levels` | number of bike levels (top) and car levels (below them) under the ground |
+| Area per parking space | `CONTROLS` → `area_per_bike`, `area_per_car` | m² per space, including aisles and ramps |
+| Colours of the voxels | `CONTROLS` → `colour_mode` | type (beige / blue / gray) or sun ratio (blue = shade, yellow = sun) |
+| Colours in the code | `04_VOLUME/make_voxel_grid` → `ABOVE_GROUND_COLOUR`, `add_parking_levels` → `BIKE_COLOUR`, `CAR_COLOUR` | RGB values from 0 to 1 |
+| Lowest sun that counts | `CONTROLS` → `min_sun_elevation` | in degrees; sun positions at or below this are ignored |
+| Test day of the sunlight rule | `CONTROLS` → `rule_day` | day of the year (1 = 1 Jan); 264 = 21 Sep |
+| Hours of sun a neighbour keeps | `CONTROLS` → `rule_hours` | 2 = the rule of Rotterdam. Higher = smaller building |
+| How far we test | `CONTROLS` → `rule_distance_factor`, `rule_max_distance` | neighbours up to factor × `max_height`, but not farther than the maximum (m) |
+| Smallest wall that gets a test point | `CONTROLS` → `rule_min_wall_width` | in m; filters out slivers |
+| Period of the sun score | `CONTROLS` → `first_day`, `last_day` | 50 to 50 = 19 Feb only (fast); 50 to 294 = 19 Feb to 21 Oct (slower) |
 
 Useful places to look in Houdini:
 
-- **Geometry Spreadsheet** (tab next to the Scene View): click `add_parking_levels` and choose *Points* to see every voxel with its `floor`, `orient` and `Cd`. The *Detail* view shows `voxel_size`.
-- **Frame the building**: select `VOXELS` at `/obj` level and press **F** in the viewport.
+- **Geometry Spreadsheet** (tab next to the Scene View): click `OUT_BUILDING_VOXELS` in 06_MASSING and choose *Points* to see every voxel with its `floor`, `orient`, `Cd`, `sun_hours` and `sun_ratio`. The *Detail* view shows `voxel_size`. Click `building_stats` for the table.
+- **Rule check**: turn on the display flag of `PREVIEW_FACADE_POINTS` in 05_ENVELOPE to see the test points. The *Detail* view of `OUT_ENVELOPE` shows how many were tested.
+- **Maximum volume**: turn on the display flag of `PREVIEW_VOLUME` in 04_VOLUME to see the voxels before the envelope.
+- **Frame the building**: select `06_MASSING` at `/obj` level and press **F** in the viewport.
 
 ---
 
@@ -306,6 +443,7 @@ Useful places to look in Houdini:
 | `schieblock.TIF` | Given by the course (BK7956, TU Delft). AHN (Actueel Hoogtebestand Nederland) ground height, 0.5 m. |
 | `3dbag/page_*.json`, `surroundings_3dbag.obj` | [3D BAG](https://3dbag.nl) (TU Delft 3D geoinformation group), LoD 2.2 buildings. |
 | `SunEarthTools_AnnualSunPath_2019_1575987141211.csv` | [SunEarthTools](https://www.sunearthtools.com/dp/tools/pos_sun.php?lang=en), annual sun path for Rotterdam (51.93 N, 4.48 E), from the BK solar envelope workshop. |
+| Sunlight rule (05_ENVELOPE) | Gemeente Rotterdam, [Afwegingskader bezonning](https://zoek.officielebekendmakingen.nl/gmb-2021-334864.pdf) (2021, Gemeenteblad 2021 nr. 334864). See `docs/constraints.md`. |
 | Working area | Kadaster cadastral parcels (BRK, via PDOK) for the plot; BGT (large-scale topography, via PDOK) for the car ramp and the parking block. |
 | `docs/*.png` | Aerial photo: PDOK *Luchtfoto Actueel* (Beeldmateriaal Nederland). |
 
@@ -317,4 +455,12 @@ Useful places to look in Houdini:
 - A voxel is kept when its **centre** is inside the working area, so the edge of the building is a stair-step line, up to 1.5 m in or out of the outline.
 - The 3D BAG buildings only cover about 400 m around the site; further away there is only ground.
 - The building holes in the height map are filled with one ground height (the median), not with the height around each building.
-- The solar envelope is strict and the sun score ignores shadows from our own voxels (see SOLAR).
+- The sunlight rule protects dwellings, and 3D BAG has no use data. The test points therefore treat **every ground-level wall of every neighbouring building as a dwelling facade**, also the walls of offices, sheds and other buildings where nobody lives. "First dwelling floor" is replaced by "wall bottom below 3 m NAP", and the test point is 0.75 m above that bottom, not above a floor.
+- A wall gets one test point, in the middle of the wall, and each wall is tested on its own. The rule sums the sun on all facades of one dwelling, so the model is stricter than the rule.
+- Inner courtyards (where the rule starts at 10 m) are not treated differently.
+- Only the quantitative part of the rule (the hours of sun) is in the model. The weighing of step 3 of the procedure is a decision for people. A neighbour that falls short is not automatically a "no".
+- The test distance uses `max_height` (60 m, so 180 m), not the height that is really built after the envelope.
+- The voxels to remove are chosen greedily (always the cheapest point to fix first). This is our own method: it removes enough voxels, but not always the smallest number.
+- The envelope can leave a few voxels with no face neighbour (floating). Growth through face neighbours never reaches them.
+- The envelope tests 21 Sep. The sun score uses the days on CONTROLS (19 Feb by default) and ignores shadows from our own voxels.
+- Zoning, height limits, aviation, railway and wind rules are written down in `docs/constraints.md`, but they are **not enforced** in the model. The maximum height of 60 m is above the zoning plan value for the plot (see section 3 there).
