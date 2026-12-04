@@ -24,6 +24,7 @@ Nothing is placed by hand. Change an input (the outline of the working area, the
    - [04_VOLUME: the maximum building volume](#04_volume-the-maximum-building-volume)
    - [05_ENVELOPE: solar envelope and sun score](#05_envelope-solar-envelope-and-sun-score)
    - [06_MASSING: the building voxels](#06_massing-the-building-voxels)
+   - [07_LATTICE: neighbours of every voxel](#07_lattice-neighbours-of-every-voxel)
 5. [Changing the model](#changing-the-model)
 6. [Where the data comes from](#where-the-data-comes-from)
 7. [Known limits](#known-limits)
@@ -93,6 +94,7 @@ The file has seven objects at `/obj`: the `CONTROLS` node and six stages, number
 /obj/04_VOLUME         working area + voxels + parking levels      -> OUT_VOLUME
 /obj/05_ENVELOPE       solar envelope (Rotterdam rule) + sun score -> OUT_ENVELOPE
 /obj/06_MASSING        envelope + parking = building voxels, stats -> OUT_BUILDING_VOXELS
+/obj/07_LATTICE        neighbours of every voxel (for the growth)  -> OUT_LATTICE
 ```
 
 Colours in the networks: **yellow** = input (a file, an Object Merge, a curve, a box), **blue** = an `OUT_` node (read by the next stage), **purple** = preview only (nothing downstream reads it).
@@ -335,7 +337,7 @@ Limits and next steps:
 
 ### 06_MASSING: the building voxels
 
-*(new)* This stage is the building as it is now: the voxels that are left after the envelope, plus the parking levels under the ground. The next stages (placing the functions, circulation) should read **`OUT_BUILDING_VOXELS`**.
+*(new)* This stage is the building as it is now: the voxels that are left after the envelope, plus the parking levels under the ground. The next stage, 07_LATTICE, reads **`OUT_BUILDING_VOXELS`**. The next stages (placing the functions, circulation) should read **`OUT_BUILDING_VOXELS`**.
 
 ```
 in_envelope ──────────────────────────────┐
@@ -401,6 +403,37 @@ The footprint is smaller than the full volume because the envelope also removes 
 
 **Preview (purple).** `one_voxel_cube` (Box, its size is read from `OUT_BUILDING_VOXELS` like in 04_VOLUME) and `cube_on_every_point` (Copy to Points) put a cube on every building voxel. `plot_red` colours the working area outline red, `protected_orange` colours the protection boxes orange, and `cubes_plot_protected` (Merge) puts everything together. **`OUT_MASSING`** is the end of this chain and the node you see in the viewport. Nothing reads it.
 
+
+---
+
+### 07_LATTICE: neighbours of every voxel
+
+*(new)* This stage finds out which voxels touch each other. The growth algorithm needs this to walk from one voxel to the next, so it is calculated once here.
+
+```
+in_building_voxels ──> find_neighbours ──> below_and_above ──> OUT_LATTICE
+                                                  │
+                      preview only (purple):      └──> colour_by_face_count ──> face_neighbour_lines ──> PREVIEW_LATTICE
+```
+
+`in_building_voxels` (Object Merge) reads `06_MASSING/OUT_BUILDING_VOXELS`. `find_neighbours` (Wrangle) looks for the voxel centres close to each voxel. The radii follow `voxel_size` on CONTROLS: 1.05 × the voxel size finds the 6 voxels that share a face, 1.75 × finds all 26 around it (faces, edges and corners). `below_and_above` (Wrangle) finds the voxel straight under and over each voxel.
+
+**`OUT_LATTICE`** (Null) has the same points as `OUT_BUILDING_VOXELS`, in the same order, with these new attributes on every point:
+
+| Attribute | What it holds |
+|---|---|
+| `nb_face` | point numbers of the up to 6 voxels that share a face (4 sides, below, above) |
+| `nb_moore` | point numbers of the up to 26 voxels around it (faces, edges and corners) |
+| `nb_face_count` | number of face neighbours: 6 = inside the building, fewer = on the outside |
+| `nb_below`, `nb_above` | point number of the voxel straight under / over it, -1 = nothing there |
+| `vid` | the point number when the lattice was built. A check: if `vid` is not equal to `@ptnum`, the lists are wrong |
+
+At the defaults: of the 17,971 voxels, 11,880 have 6 face neighbours, 4,473 have 5, 1,153 have 4, 331 have 3, 109 have 2, 20 have 1 and 5 have none (cut loose by the envelope; growth through face neighbours never reaches them).
+
+**The rule: nothing may delete or reorder points between `OUT_LATTICE` and the growth.** The lists hold point numbers, so one deleted point makes them point to the wrong voxels. Mark voxels instead (an attribute like `i@used = 1`, or a group). An Object Merge keeps the order. In a Merge, put the lattice on the first input.
+
+**`PREVIEW_LATTICE`** (purple) draws a line between every two face neighbours, coloured by `nb_face_count`: grey = 6, yellow = 5, orange = 4, red = 0 to 3. The object `07_LATTICE` is hidden when you open the file. Turn on its display flag to see it.
+
 ---
 
 ## Changing the model
@@ -432,6 +465,7 @@ Useful places to look in Houdini:
 - **Geometry Spreadsheet** (tab next to the Scene View): click `OUT_BUILDING_VOXELS` in 06_MASSING and choose *Points* to see every voxel with its `floor`, `orient`, `Cd`, `sun_hours` and `sun_ratio`. The *Detail* view shows `voxel_size`. Click `building_stats` for the table.
 - **Rule check**: turn on the display flag of `PREVIEW_FACADE_POINTS` in 05_ENVELOPE to see the test points. The *Detail* view of `OUT_ENVELOPE` shows how many were tested.
 - **Maximum volume**: turn on the display flag of `PREVIEW_VOLUME` in 04_VOLUME to see the voxels before the envelope.
+- **Neighbours**: click `OUT_LATTICE` in 07_LATTICE and choose *Points* to see `nb_face`, `nb_moore` and the other attributes.
 - **Frame the building**: select `06_MASSING` at `/obj` level and press **F** in the viewport.
 
 ---
@@ -463,4 +497,5 @@ Useful places to look in Houdini:
 - The voxels to remove are chosen greedily (always the cheapest point to fix first). This is our own method: it removes enough voxels, but not always the smallest number.
 - The envelope can leave a few voxels with no face neighbour (floating). Growth through face neighbours never reaches them.
 - The envelope tests 21 Sep. The sun score uses the days on CONTROLS (19 Feb by default) and ignores shadows from our own voxels.
+- The neighbour lists of 07_LATTICE are point numbers. They are only right while nothing deletes or reorders points after `OUT_LATTICE`. Check `vid` against `@ptnum`.
 - Zoning, height limits, aviation, railway and wind rules are written down in `docs/constraints.md`, but they are **not enforced** in the model. The maximum height of 60 m is above the zoning plan value for the plot (see section 3 there).
