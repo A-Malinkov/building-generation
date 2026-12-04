@@ -19,6 +19,7 @@ Nothing is placed by hand. Change an input (the outline of the working area, the
    - [SITE: the ground](#site-the-ground)
    - [SURROUNDINGS: the buildings around the site](#surroundings-the-buildings-around-the-site)
    - [VOXELS: the building volume](#voxels-the-building-volume)
+   - [SOLAR: solar envelope and sun score](#solar-solar-envelope-and-sun-score)
 5. [Changing the model](#changing-the-model)
 6. [Where the data comes from](#where-the-data-comes-from)
 7. [Known limits](#known-limits)
@@ -47,6 +48,7 @@ voxels_on_site.hipnc              the Houdini file
 data/
   schieblock.TIF                  height map of the ground (AHN, 0.5 m pixels), given by the course
   surroundings_3dbag.obj          3D BAG buildings within 400 m of the site, made from the files below
+  SunEarthTools_AnnualSunPath_2019_1575987141211.csv   sun position for every hour of the year in Rotterdam (SunEarthTools)
   3dbag/
     page_000.json ... page_011.json   3D BAG data (CityJSON) as downloaded from the 3D BAG API
     convert_3dbag_to_obj.py          script that turns these pages into surroundings_3dbag.obj
@@ -75,12 +77,14 @@ To go from Houdini to RD: `RD x = 92247.5 + X`, `RD y = 437869.7 − Z`.
 
 ## How the model works
 
-The file has three objects at `/obj`. Each one ends in an `OUT_...` null node with the display flag on.
+The file has five objects at `/obj`. SITE, SURROUNDINGS, VOXELS and SOLAR each end in an `OUT_...` null node.
 
 ```
 /obj/SITE           ground (height map)               -> OUT_SITE
 /obj/SURROUNDINGS   buildings around the site (3D BAG) -> OUT_SURROUNDINGS
 /obj/VOXELS         working area + voxels              -> OUT_VOXELS
+/obj/Sun_Path       sun positions for every hour of the year (CSV)
+/obj/SOLAR          solar envelope + sun score per voxel -> OUT_SOLAR
 ```
 
 ### SITE: the ground
@@ -246,6 +250,26 @@ Click the node and open the Geometry Spreadsheet (Points):
 
 **9. `plot_red`** colours the working area outline red, and **`voxels_and_plot`** (Merge) puts the cubes, the outline and the orange protection boxes together. **`OUT_VOXELS`** is the end of the chain.
 
+### SOLAR: solar envelope and sun score
+
+```
+in_voxels -> above_ground -> solar_envelope -> inside_envelope -> sun_score -> OUT_SOLAR
+```
+
+- `Sun_Path` (object, from the BK solar envelope workshop) reads `data/SunEarthTools_AnnualSunPath_2019_1575987141211.csv` (SunEarthTools, Rotterdam) and makes one point per sunny hour of the year, with `day` (1 = 1 Jan) and `hour`. The file path is written directly in the code of `read_csv_sun_path1` (line 15). The workshop's second reader for The Hague was removed.
+- `in_voxels`, `in_sun`, `in_buildings`, `in_plot` (Object Merge) read the voxel points from `VOXELS/add_parking_levels`, the sun path, the 3D BAG buildings from `SURROUNDINGS/light_grey` and `VOXELS/plot_volume`. Nothing in VOXELS is changed.
+- `above_ground` (Blast) removes the parking levels (`floor < 0`): about 17,500 voxels are left.
+- `solar_envelope` (Wrangle): for every sunny hour on `TEST_DAY` (50 = 19 Feb, the TNO test day) it casts a ray from the voxel away from the sun. If it hits a neighbouring building (facade or roof) that had sun at that moment, `shades_neighbours` goes up by 1. Buildings on our own plot are ignored.
+- `inside_envelope` (Blast) deletes every voxel with `shades_neighbours > 0`. About 6,000 voxels are left; the upper floors are removed, because the low winter sun makes their shadows very long.
+- `sun_score` (Wrangle): for every sunny hour between `FIRST_DAY` and `LAST_DAY` (now both 50, so only 19 Feb) it casts a ray toward the sun. Output per voxel: `sun_hours` (hours not blocked) and `sun_ratio` (sun_hours / sunny hours that day; 19 Feb has 11). `sun_hours >= 2` meets the light TNO norm.
+- `OUT_SOLAR` (Null) is the end of the chain. Read the results here, for example in the growing algorithm: `/obj/SOLAR/OUT_SOLAR`.
+
+Limits and next steps:
+
+- The envelope is strict: one lost hour on any neighbour is enough to delete a voxel, and roofs count too. TNO only asks that windows keep 2 hours. To loosen it: skip roofs in `solar_envelope`, or change the Blast in `inside_envelope` to `@shades_neighbours>1` or `>2`.
+- The sun score only counts shadows from the neighbours, not from our own voxels.
+- No visualisation yet; check the numbers in the Geometry Spreadsheet on `sun_score` (Points).
+
 ---
 
 ## Changing the model
@@ -258,12 +282,15 @@ Everything below updates the whole model automatically.
 | Voxel size | `VOXELS/make_voxel_grid` → `VOXEL_SIZE` | e.g. 1.5 for half-size voxels (8 × more voxels). The cubes follow automatically. |
 | Building height | `VOXELS/make_voxel_grid` → `HEIGHT` | number of floors = `HEIGHT / VOXEL_SIZE` |
 | Direction of the grid | `VOXELS/make_voxel_grid` → `ANGLE` | 0 = aligned with east-west; 17.5 = along the streets |
-| Protect an existing structure | `VOXELS/protect_ramp`, `protect_parking`, `protect_kiosk` | Change *Size* / *Center* of the box, or drag it in the viewport (select the node, press Enter). The voxels inside update automatically. |
+| Protect an existing structure | `VOXELS/protect_ramp`, `protect_parking`, `protect_kiosk`, `protect_track_building` | Change *Size* / *Center* of the box, or drag it in the viewport (select the node, press Enter). The voxels inside update automatically. |
 | Add a protected structure | `VOXELS/all_protected_boxes` | Copy one of the `protect_*` boxes (Ctrl+C, Ctrl+V), set its size and centre, and wire it into `all_protected_boxes`. |
 | Stop protecting one | `VOXELS/all_protected_boxes` | Disconnect its box from the merge (or bypass the box node). |
 | Parking levels | `VOXELS/add_parking_levels` → `BIKE_LEVELS`, `CAR_LEVELS` | number of bike levels (top) and car levels (below them) under the ground |
 | Area per parking space | `VOXELS/building_stats` → `AREA_PER_BIKE`, `AREA_PER_CAR` | m² per space, including aisles and ramps |
 | Colours | `make_voxel_grid` → `ABOVE_GROUND_COLOUR`, `add_parking_levels` → `BIKE_COLOUR`, `CAR_COLOUR` | RGB values from 0 to 1 |
+| Solar test day | `SOLAR/solar_envelope` → `TEST_DAY` | day of the year (1 = 1 Jan); 50 = 19 Feb, the TNO test day |
+| How strict the envelope is | `SOLAR/inside_envelope` → *Group* | `@shades_neighbours>0` = no lost sun hour allowed; `>1` or `>2` allows 1 or 2 |
+| Period of the sun score | `SOLAR/sun_score` → `FIRST_DAY`, `LAST_DAY` | 50 to 50 = 19 Feb only (fast); 50 to 294 = 19 Feb to 21 Oct (slower) |
 
 Useful places to look in Houdini:
 
@@ -278,6 +305,7 @@ Useful places to look in Houdini:
 |---|---|
 | `schieblock.TIF` | Given by the course (BK7956, TU Delft). AHN (Actueel Hoogtebestand Nederland) ground height, 0.5 m. |
 | `3dbag/page_*.json`, `surroundings_3dbag.obj` | [3D BAG](https://3dbag.nl) (TU Delft 3D geoinformation group), LoD 2.2 buildings. |
+| `SunEarthTools_AnnualSunPath_2019_1575987141211.csv` | [SunEarthTools](https://www.sunearthtools.com/dp/tools/pos_sun.php?lang=en), annual sun path for Rotterdam (51.93 N, 4.48 E), from the BK solar envelope workshop. |
 | Working area | Kadaster cadastral parcels (BRK, via PDOK) for the plot; BGT (large-scale topography, via PDOK) for the car ramp and the parking block. |
 | `docs/*.png` | Aerial photo: PDOK *Luchtfoto Actueel* (Beeldmateriaal Nederland). |
 
@@ -289,3 +317,4 @@ Useful places to look in Houdini:
 - A voxel is kept when its **centre** is inside the working area, so the edge of the building is a stair-step line, up to 1.5 m in or out of the outline.
 - The 3D BAG buildings only cover about 400 m around the site; further away there is only ground.
 - The building holes in the height map are filled with one ground height (the median), not with the height around each building.
+- The solar envelope is strict and the sun score ignores shadows from our own voxels (see SOLAR).
