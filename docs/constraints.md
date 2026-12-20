@@ -246,7 +246,7 @@ These are team choices or approximations. They have no source. Change them freel
 
 | Assumption | Value | Note |
 |---|---|---|
-| Max building height | 60 m (20 floors) | Team choice |
+| Max building height | 42 m (14 floors) | Team choice (was 60 m) |
 | Voxel size | 3 m | About one storey |
 | Grid angle | 17.5 degrees | Follows the streets south of the site |
 | Parking levels | 1 bike level, 2 car levels, under ground | Team choice |

@@ -108,7 +108,7 @@ Every object has a sticky note and coloured boxes that say what the nodes do.
 | Folder | Parameter | Default | What it does |
 |---|---|---|---|
 | 04 Volume | `voxel_size` | 3 m | size of one voxel |
-| | `max_height` | 60 m | maximum building height (20 floors) |
+| | `max_height` | 42 m | maximum building height (14 floors). Chosen from a scenario study: with the Biergarten at 10 % shade it keeps 5,690 voxels (51,210 m²). Many worked numbers further down in this README were computed at the old 60 m. |
 | | `grid_angle` | 17.5° | turn of the grid (and of the protection boxes) |
 | | `bike_levels`, `car_levels` | 1, 2 | parking levels under the ground |
 | 03 Sun Path | `min_sun_elevation` | 0° | sun positions at or below this height are ignored |
@@ -236,7 +236,7 @@ What the code does, step by step:
 
 The grid covers the rectangle around the working area, so there are more voxels than needed (32,500). The next nodes remove the ones outside.
 
-**3. `plot_volume`** (PolyExtrude) pushes the working area outline up and closes it at the bottom. The result is a tall closed solid in the shape of the working area. It works as a cutter, and 05_ENVELOPE also uses it to know which walls are on our own plot. Its height is `max_height + voxel_size` (63 m at the defaults), so it always reaches above the top voxels. (It used to be a fixed 100 m. With a `max_height` above 100 m, the voxels above 100 m were silently dropped.)
+**3. `plot_volume`** (PolyExtrude) pushes the working area outline up and closes it at the bottom. The result is a tall closed solid in the shape of the working area. It works as a cutter, and 05_ENVELOPE also uses it to know which walls are on our own plot. Its height is `max_height + voxel_size` (45 m at the defaults), so it always reaches above the top voxels. (It used to be a fixed 100 m. With a `max_height` above 100 m, the voxels above 100 m were silently dropped.)
 
 **4. `inside_plot`** (Group Create) puts every voxel point that lies **inside** `plot_volume` in the group `inside_plot` (Bounding Type: Bounding Object, with `plot_volume` on its second input). A voxel counts as inside when its centre is inside.
 
@@ -551,7 +551,7 @@ Useful places to look in Houdini:
 - A wall gets one test point, in the middle of the wall, and each wall is tested on its own. The rule sums the sun on all facades of one dwelling, so the model is stricter than the rule.
 - Inner courtyards (where the rule starts at 10 m) are not treated differently.
 - Only the quantitative part of the rule (the hours of sun) is in the model. The weighing of step 3 of the procedure is a decision for people. A neighbour that falls short is not automatically a "no".
-- The test distance uses `max_height` (60 m, so 180 m), not the height that is really built after the envelope.
+- The test distance uses `max_height` (42 m, so 126 m), not the height that is really built after the envelope.
 - The voxels to remove are chosen greedily (always the cheapest point to fix first). This is our own method: it removes enough voxels, but not always the smallest number.
 - The envelope can leave a few voxels with no face neighbour (floating). Growth through face neighbours never reaches them.
 - The envelope tests 21 Sep. The sun score uses the days on CONTROLS (19 Feb by default) and ignores shadows from our own voxels.
