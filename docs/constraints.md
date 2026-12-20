@@ -125,7 +125,7 @@ Background:
 
 The steps are in `05_ENVELOPE`. The settings are in `CONTROLS > 05 Envelope`.
 
-1. `surrounding_height` checks whether the rule applies: our height compared with the footprint-weighted average height of the existing buildings within 1× our height (buildings as high or higher are left out, as the rule says). At 60 m the average is 15.6 m, so the rule applies.
+1. `surrounding_height` checks whether the rule applies: our height compared with the footprint-weighted average height of the existing buildings within 1× our height (buildings as high or higher are left out, as the rule says). At 42 m the average is 14.2 m, so the rule applies (above 21.4 m).
 2. `neighbour_facade_points` puts one test point on each ground-level neighbour wall: middle of the wall, 0.75 m above the ground from 3D BAG (maaiveld). Party walls, walls on our own plot and walls beyond the distance limit are skipped.
 3. `rule_day_sun` samples the sun on the test day every `rule_step_minutes`, and `facade_sun_hours` checks for each step whether the point gets sun without our building (sun in front of the wall, not blocked by neighbours) and which of our voxels block it. Hours are summed, not required to be consecutive, as in the rule.
 4. `choose_voxels_to_remove` (Python) repeatedly fixes the test point that is cheapest to fix (fewest blocking voxels), until every point keeps `rule_hours` of sun, or loses less than `rule_max_loss` of the sun it had (Step 2 of the rule).
@@ -151,7 +151,7 @@ Check `CONTROLS` for any setting not listed here.
 
 ## 3. Site regulations (documented, not enforced in the model)
 
-Nothing in this section limits the model today. Several items conflict with the brief or with the 60 m height. See "Open questions for the tutors" at the end of the section.
+Nothing in this section limits the model today. Several items conflict with the brief. See "Open questions for the tutors" at the end of the section.
 
 Status labels: verified, partly verified, not confirmed. Items marked "inference" are not source text.
 
@@ -236,7 +236,7 @@ The plan cites the "Beleidsregeling Parkeernormen auto en fiets gemeente Rotterd
 ### Open questions for the tutors
 
 1. **Use.** The zoning plan does not allow dwellings on the spoorstrook (art. 8.1). The brief asks for housing. How should we treat this, for example as a plan change we assume?
-2. **Height.** The plan gives 39-45 m on the spoorstrook. Aviation may limit the site (not confirmed). The Hoogbouwvisie allows up to 250 m in this zone. The model uses 60 m, which is above the plan value. Which height should we design to?
+2. **Height.** The plan gives 39-45 m on the spoorstrook. Aviation may limit the site (not confirmed). The Hoogbouwvisie allows up to 250 m in this zone. The model uses 42 m (14 floors), within the plan value. Is that the height we should design to?
 
 ---
 
@@ -246,7 +246,7 @@ These are team choices or approximations. They have no source. Change them freel
 
 | Assumption | Value | Note |
 |---|---|---|
-| Max building height | 42 m (14 floors) | Team choice (was 60 m) |
+| Max building height | 42 m (14 floors) | Team choice, from the scenario study in the README ("Why 14 floors") |
 | Voxel size | 3 m | About one storey |
 | Grid angle | 17.5 degrees | Follows the streets south of the site |
 | Parking levels | 1 bike level, 2 car levels, under ground | Team choice |
