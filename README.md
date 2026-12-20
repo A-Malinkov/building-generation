@@ -4,7 +4,7 @@ A procedural Houdini model of the building site at Schiestraat 11, Rotterdam, ne
 It loads the real ground and the real buildings around the site, and fills the plot with a grid of 3 × 3 × 3 m voxels, up to 14 floors (42 m).
 Then it cuts that volume back: existing structures and the Schiestraat truck route stay free, the neighbours keep their sun (Rotterdam's sunlight rule), and the Biergarten keeps at least 90 % of its summer sun. Parking levels go under the ground, every voxel gets a list of its neighbours, and the streets and railway are drawn in for the next step: growing the functions into the voxels.
 
-Nothing is placed by hand. Change an input on `/obj/CONTROLS` (height, voxel size, grid angle, sunlight rule, Biergarten shade) and the whole model is generated again.
+Nothing is placed by hand. Change an input on `/obj/CONTROLS` (height, voxel size, grid angle, sunlight rule, Biergarten sun) and the whole model is generated again.
 
 ![The building at the default settings, seen from the railway side](docs/building_overview.png)
 
@@ -130,7 +130,7 @@ Every object has a sticky note and coloured boxes that say what the nodes do.
 | | `rule_surround_radius` | 1 | radius for the surrounding height, × our height |
 | | `rule_min_wall_width` | 2 m | smaller walls get no test point |
 | | `rule_ground_tolerance` | 0.1 m | a wall counts as ground level when its bottom is this close to the ground |
-| | `bier_allowed_shade` | 10 % | share of the Biergarten's May–Sep sun our building may take |
+| | `bier_sun_kept` | 90 % | share of its May–Sep sun the Biergarten must keep (100 = no shade from us) |
 | | `bier_first_day`, `bier_last_day`, `bier_day_step`, `bier_point_spacing` | 121, 273, 7, 3 m | period (1 May – 30 Sep) and sampling of the Biergarten test |
 | 06 Massing | `colour_mode` | sun ratio | colour the voxels by type or by sun ratio |
 | | `area_per_bike`, `area_per_car` | 0.95, 30 m² | gross area per parking space |
@@ -347,16 +347,16 @@ in_biergarten ──> biergarten_points ──> biergarten_sun_hours ──> cho
 
 1. `in_biergarten` (Object Merge) reads the box. `biergarten_points` (Wrangle) puts a test point every `bier_point_spacing` (3 m) on its top: **156 points**.
 2. `biergarten_sun_hours` (Wrangle) does the same test as `facade_sun_hours`, for every sunny hour from `bier_first_day` to `bier_last_day` (121 to 273 = 1 May to 30 Sep), every `bier_day_step` (7th) day: skip the hours the neighbours already shade, and for the others write down which of our voxels block the ray. `PREVIEW_BIERGARTEN_SHADE` shows the points (green = keeps its sun with the full volume, red = all blocked by us).
-3. `choose_voxels_for_biergarten` (Python) works like `choose_voxels_to_remove`: of the sun steps (point × hour) that our voxels still shade, it frees the cheapest one (fewest blocking voxels), checks again, and repeats until the shade from us is at most `bier_allowed_shade` (10 %) of the sun the Biergarten has without us. Voxels the Rotterdam rule removes count as gone. It marks `biergarten_remove`; `inside_rotterdam_envelope` now deletes `@rotterdam_remove==1 @biergarten_remove==1`, and `drop_remove_flag` removes both flags.
+3. `choose_voxels_for_biergarten` (Python) works like `choose_voxels_to_remove`: of the sun steps (point × hour) that our voxels still shade, it frees the cheapest one (fewest blocking voxels), checks again, and repeats until the Biergarten keeps at least `bier_sun_kept` (90 %) of the sun it has without us. Voxels the Rotterdam rule removes count as gone. It marks `biergarten_remove`; `inside_rotterdam_envelope` now deletes `@rotterdam_remove==1 @biergarten_remove==1`, and `drop_remove_flag` removes both flags.
 
-At the defaults the full volume shades **53 %** of the Biergarten's sun (May to September). Getting that down to 10 % removes **4,999 voxels**. After both cuts, 11,498 voxels become **5,690**. How strict to be is a design choice (`bier_allowed_shade`):
+At the defaults the full volume shades **53 %** of the Biergarten's sun (May to September). Getting that down to 10 % removes **4,999 voxels**. After both cuts, 11,498 voxels become **5,690**. How strict to be is a design choice (`bier_sun_kept`):
 
-| Allowed shade | Removed for the Biergarten | Voxels left above ground |
+| Sun kept | Removed for the Biergarten | Voxels left above ground |
 |---|---|---|
-| 0 % | 7,776 | 2,913 |
-| 5 % | 6,493 | 4,196 |
-| 10 % (default) | 4,999 | 5,690 |
-| 25 % | 2,228 | 8,461 |
+| 100 % | 7,776 | 2,913 |
+| 95 % | 6,493 | 4,196 |
+| 90 % (default) | 4,999 | 5,690 |
+| 75 % | 2,228 | 8,461 |
 | 50 % | 71 | 10,618 |
 
 The voxels that shade the Biergarten are mostly the low ones near it, so the building gets wider towards the top: floors 1 to 3 have 109 to 210 voxels each, floors 9 to 13 about 565 to 605 each.
@@ -499,18 +499,18 @@ schiestraat_line ───> tag_schiestraat ────┴──> all_streets �
 
 ## Why 14 floors
 
-The height, the sunlight rule and the Biergarten shade pull against each other, so we tried 12 combinations: 10, 14 and 20 floors × normal or strict sunlight rule × 10 % or 25 % Biergarten shade. A few of them:
+The height, the sunlight rule and the Biergarten shade pull against each other, so we tried 12 combinations: 10, 14 and 20 floors × normal or strict sunlight rule × Biergarten keeping 90 % or 75 % of its sun. A few of them:
 
-| Floors | Sunlight rule | Biergarten shade | Voxels left | GFA m² |
+| Floors | Sunlight rule | Biergarten sun kept | Voxels left | GFA m² |
 |---|---|---|---|---|
-| 10 | normal | 10 % | 3,892 | 35,028 |
-| **14** | **normal** | **10 %** | **5,690** | **51,210** |
-| 14 | strict (21 Jan, 3 h) | 10 % | 4,537 | 40,833 |
-| 14 | normal | 25 % | 8,461 | 76,149 |
-| 20 | normal | 10 % | 8,269 | 74,421 |
-| 20 | strict (21 Jan, 3 h) | 10 % | 5,385 | 48,465 |
+| 10 | normal | 90 % | 3,892 | 35,028 |
+| **14** | **normal** | **90 %** | **5,690** | **51,210** |
+| 14 | strict (21 Jan, 3 h) | 90 % | 4,537 | 40,833 |
+| 14 | normal | 75 % | 8,461 | 76,149 |
+| 20 | normal | 90 % | 8,269 | 74,421 |
+| 20 | strict (21 Jan, 3 h) | 90 % | 5,385 | 48,465 |
 
-14 floors with the Biergarten at 10 % is the default: the housing of the brief alone needs about 4,850 voxels, the whole programme roughly 5,300, so it just fits, and the Biergarten keeps 90 % of its summer sun. 10 floors is too small. 20 floors gives more, but it is far above the 39–45 m of the zoning plan, and with the strict rule it keeps hardly more than 14 floors. The Biergarten setting matters more than the strictness of the sunlight rule; no shade at all (0 %) leaves only 2,913 voxels at 14 floors.
+14 floors with the Biergarten keeping 90 % of its sun is the default: the housing of the brief alone needs about 4,850 voxels, the whole programme roughly 5,300, so it just fits. 10 floors is too small. 20 floors gives more, but it is far above the 39–45 m of the zoning plan, and with the strict rule it keeps hardly more than 14 floors. The Biergarten setting matters more than the strictness of the sunlight rule; keeping all of it (100 %) leaves only 2,913 voxels at 14 floors.
 
 ---
 
@@ -536,7 +536,7 @@ Everything below updates the whole model automatically. Most inputs are on `/obj
 | Hours of sun a neighbour keeps | `CONTROLS` → `rule_hours` | 2 = the rule of Rotterdam. Higher = smaller building |
 | How far we test | `CONTROLS` → `rule_distance_factor`, `rule_max_distance` | neighbours up to factor × `max_height`, but not farther than the maximum (m) |
 | Smallest wall that gets a test point | `CONTROLS` → `rule_min_wall_width` | in m; filters out slivers |
-| How much shade the Biergarten may get | `CONTROLS` → `bier_allowed_shade` | % of its May–Sep sun (without us) that our building may shade; 0 = no shade at all, 10 = the default, 50 = loose. Period and sampling: `bier_first_day`, `bier_last_day`, `bier_day_step`, `bier_point_spacing` |
+| How much sun the Biergarten keeps | `CONTROLS` → `bier_sun_kept` | % of its May–Sep sun (without us) that it must keep; 100 = no shade from us at all, 90 = the default, 50 = loose. Period and sampling: `bier_first_day`, `bier_last_day`, `bier_day_step`, `bier_point_spacing` |
 | Period of the sun score | `CONTROLS` → `first_day`, `last_day` | 50 to 50 = 19 Feb only (fast); 50 to 294 = 19 Feb to 21 Oct (slower) |
 
 Useful places to look in Houdini:
