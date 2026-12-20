@@ -84,7 +84,7 @@ To go from Houdini to RD: `RD x = 92247.5 + X`, `RD y = 437869.7 − Z`.
 
 ## How the model works
 
-The file has seven objects at `/obj`: the `CONTROLS` node and six stages, numbered in the order they run. Each stage ends in an `OUT_...` null node, and the next stage reads that node with an Object Merge. (05_ENVELOPE and 06_MASSING also read a few inner nodes of 04_VOLUME: `plot_volume`, `working_area`, `all_protected_boxes`.)
+The file has nine objects at `/obj`: the `CONTROLS` node and eight stages, numbered in the order they run. Each stage ends in an `OUT_...` null node, and the next stage reads that node with an Object Merge. (05_ENVELOPE and 06_MASSING also read a few inner nodes of 04_VOLUME: `plot_volume`, `working_area`, `all_protected_boxes`.)
 
 ```
 /obj/CONTROLS          every input of the model (spare parameters)
@@ -95,6 +95,7 @@ The file has seven objects at `/obj`: the `CONTROLS` node and six stages, number
 /obj/05_ENVELOPE       solar envelope (Rotterdam rule) + sun score -> OUT_ENVELOPE
 /obj/06_MASSING        envelope + parking = building voxels, stats -> OUT_BUILDING_VOXELS
 /obj/07_LATTICE        neighbours of every voxel (for the growth)  -> OUT_LATTICE
+/obj/08_STREETS_AND_TRACKS  hand-drawn streets and railway       -> OUT_STREETS, OUT_TRACKS
 ```
 
 Colours in the networks: **yellow** = input (a file, an Object Merge, a curve, a box), **blue** = an `OUT_` node (read by the next stage), **purple** = preview only (nothing downstream reads it).
@@ -197,7 +198,8 @@ protect_ramp ────┐                                                    
 protect_parking ─┼──> all_protected_boxes ───────────────────────────────────────┘
 protect_kiosk ───┤
 protect_track_building ┤
-protect_biergarten ────┘
+protect_biergarten ────┤
+protect_schiestraat ───┘
 
 preview only (purple), nothing downstream reads it:
 
@@ -249,6 +251,7 @@ The grid covers the rectangle around the working area, so there are more voxels 
 | `protect_kiosk` | the small kiosk | 3D BAG, 2.6 m high | 3 m (1 floor) |
 | `protect_track_building` | the low building next to the train tracks (north-east corner) | 3D BAG, built 1950, 3.3 m high | 6 m (2 floors): its roof is at 3.3 m |
 | `protect_biergarten` | the Biergarten, just outside the plot in the east notch of the working area | Kadaster parcels RTD06 S 4353 (687 m²) + S 4375 (378 m²), open ground in 3D BAG (PDOK Kadaster WFS) | 3 m (1 floor). It lies outside the plot, so it removes no voxels itself; its top is the shade proxy of 05_ENVELOPE (see *Biergarten* there) |
+| `protect_schiestraat` | Schiestraat through the plot: truck access to the back of the Schieblock and the calamity route (4.2 m high, 3.5 m wide, `docs/constraints.md`) | the centre line of `08_STREETS_AND_TRACKS/schiestraat_line` (8 m street, parallel to the grid like its address points 9, 13-55 and 61-73) | 6 m (2 floors): one floor (3 m) is lower than a truck needs, so two floors stay open |
 
 Each box has these parameters (click the node):
 
@@ -260,7 +263,8 @@ Then:
 
 - **`all_protected_boxes`** (Merge) puts the boxes together.
 - **`in_protected_box`** (Group Create) puts every voxel point that lies inside one of the boxes in the group `protected` (Bounding Type: Bounding Object, the boxes on its second input). It works the same way as `inside_plot`.
-- **`delete_protected`** (Blast) deletes the points in `protected`: **1,270 voxels**. 17,570 voxels are left.
+- **`delete_protected`** (Blast) deletes the points in `protected`. Before `protect_schiestraat` this was 1,270 voxels (17,570 left); with it, **17,150 voxels** above the ground are left.
+- The parking levels copy the ground floor after this step (see `add_parking_levels`), so the parking under a protected box goes too. `protect_schiestraat` takes the car spaces from 332 to 208 and the bike spaces from 5,248 to 3,296.
 - **`protected_orange`** (Color) colours the boxes orange, so you see what is protected (preview).
 
 This happens **before** `add_parking_levels`, so there is no underground parking under the existing structures (their foundations stay untouched).
@@ -339,7 +343,7 @@ in_biergarten ──> biergarten_points ──> biergarten_sun_hours ──> cho
 2. `biergarten_sun_hours` (Wrangle) does the same test as `facade_sun_hours`, for every sunny hour from `bier_first_day` to `bier_last_day` (121 to 273 = 1 May to 30 Sep), every `bier_day_step` (7th) day: skip the hours the neighbours already shade, and for the others write down which of our voxels block the ray. `PREVIEW_BIERGARTEN_SHADE` shows the points (green = keeps its sun with the full volume, red = all blocked by us).
 3. `choose_voxels_for_biergarten` (Python) works like `choose_voxels_to_remove`: of the sun steps (point × hour) that our voxels still shade, it frees the cheapest one (fewest blocking voxels), checks again, and repeats until the shade from us is at most `bier_allowed_shade` (10 %) of the sun the Biergarten has without us. Voxels the Rotterdam rule removes count as gone. It marks `biergarten_remove`; `inside_rotterdam_envelope` now deletes `@rotterdam_remove==1 @biergarten_remove==1`, and `drop_remove_flag` removes both flags.
 
-At the defaults the full volume shades **54 %** of the Biergarten's sun (May to September). Getting that down to 10 % removes **7,812 voxels**: 17,570 become **8,497**. How strict to be is a design choice (`bier_allowed_shade`):
+At the defaults the full volume shades **54 %** of the Biergarten's sun (May to September). Getting that down to 10 % removes **7,812 voxels**: 17,570 become **8,497** (with `protect_schiestraat`: 7,733 removed, 17,150 become **8,269**). How strict to be is a design choice (`bier_allowed_shade`):
 
 | Allowed shade | Voxels removed for the Biergarten |
 |---|---|
@@ -466,6 +470,28 @@ At the defaults: of the 10,159 voxels, 5,357 have 6 face neighbours, 2,993 have 
 **`PREVIEW_LATTICE`** (purple) draws a line between every two face neighbours, coloured by `nb_face_count`: grey = 6, yellow = 5, orange = 4, red = 0 to 3. The object `07_LATTICE` is hidden when you open the file. Turn on its display flag to see it.
 
 ---
+
+### 08_STREETS_AND_TRACKS: streets and railway (hand drawn)
+
+*(new)* Centre lines of the streets (access) and the railway (noise) around the site, for the growth stage. They are drawn by eye on a top view of the 3D BAG roofs, the plot outline and the Kadaster parcels, and checked against the PDOK address points. No extra data layer is loaded.
+
+```
+train_tracks_line ──> tag_train_tracks ──────────────────────> OUT_TRACKS ──┐
+schiekade_line ─────> tag_schiekade ──────┐                                 ├──> streets_and_tracks ──> stripes ──> PREVIEW_STREETS_AND_TRACKS
+schiestraat_line ───> tag_schiestraat ────┴──> all_streets ──> OUT_STREETS ─┘
+```
+
+| Line | What | Width of the stripe | How it was placed |
+|---|---|---|---|
+| `train_tracks_line` | the railway to Rotterdam Centraal | 30 m | the open band north of the plot; the plot's north-east edge runs along the tracks, so the centre is about 15 m north of the plot edge, parallel to it |
+| `schiekade_line` | Schiekade, the boulevard east of the Schieblock | 20 m | between the Schieblock (Schiekade 189 at x 114, z 11) and the buildings east of it |
+| `schiestraat_line` | Schiestraat | 8 m | enters from Schiekade between the track building and the Schieblock, runs west-south-west through the plot past its address points (Schiestraat 9, 13-55, 61-73), then turns south through the passage at the west end (Schiestraat 42-50 at x -42, z 73) |
+
+- The lines are Curve nodes (the same type as `04_VOLUME/working_area`). Select one, press Enter in the viewport and drag its points, or type `x,0,z` per point in *Coordinates*.
+- `tag_*` (Wrangle, primitives) gives each line `kind` (`street` or `train`), `name`, `width` and `Cd`.
+- **`OUT_STREETS`** (Schiekade + Schiestraat) and **`OUT_TRACKS`** are what the growth reads, for example with `xyzdist` for the distance to the street and the train noise.
+- `stripes` turns the lines into flat stripes of their width; **`PREVIEW_STREETS_AND_TRACKS`** (purple) is display only.
+- Schiestraat runs through the plot today. The building can stand over it (it is not protected); the line only says where access is.
 
 ## Changing the model
 
