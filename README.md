@@ -196,7 +196,8 @@ working_area ──> make_voxel_grid ──> inside_plot ──> keep_inside_plo
 protect_ramp ────┐                                                               │
 protect_parking ─┼──> all_protected_boxes ───────────────────────────────────────┘
 protect_kiosk ───┤
-protect_track_building ┘
+protect_track_building ┤
+protect_biergarten ────┘
 
 preview only (purple), nothing downstream reads it:
 
@@ -247,6 +248,7 @@ The grid covers the rectangle around the working area, so there are more voxels 
 | `protect_parking` | the surface parking lot (south) | BGT, parking bays | 9 m (3 floors): the lot stays open and high above the cars |
 | `protect_kiosk` | the small kiosk | 3D BAG, 2.6 m high | 3 m (1 floor) |
 | `protect_track_building` | the low building next to the train tracks (north-east corner) | 3D BAG, built 1950, 3.3 m high | 6 m (2 floors): its roof is at 3.3 m |
+| `protect_biergarten` | the Biergarten, just outside the plot in the east notch of the working area | Kadaster parcels RTD06 S 4353 (687 m²) + S 4375 (378 m²), open ground in 3D BAG (PDOK Kadaster WFS) | 3 m (1 floor). It lies outside the plot, so it removes no voxels itself; its top is the shade proxy of 05_ENVELOPE (see *Biergarten* there) |
 
 Each box has these parameters (click the node):
 
@@ -321,7 +323,33 @@ start_empty ──> surrounding_height ──> neighbour_facade_points ──> f
 3. `rule_day_sun` (Wrangle) makes the sun positions on `rule_day` every `rule_step_minutes` (10 minutes, 73 steps from sunrise to sunset) by turning the CSV's hourly sun directions around the earth's axis. `facade_sun_hours` (Wrangle) checks every test point at every step. The sun must be in front of the wall, and a ray to the sun must not hit a neighbour; otherwise the point has no sun at that step anyway. If the way is free, it casts the ray against `voxel_cubes` (one cube per voxel; each cube face carries its voxel number `vox` from `voxel_ids`) and writes down which of our voxels block that step. Hours are summed over the day; they do not have to be consecutive, as in the rule.
 4. `choose_voxels_to_remove` (Python) makes every point keep at least `rule_hours` hours. Step 2 of the rule accepts a point that ends below the norm if it loses less than `rule_max_loss` (15 %) of the sun it had. The code repeatedly fixes the point that is cheapest to fix (the fewest blocking voxels), then checks all the others again. The voxels it picks are marked, `inside_rotterdam_envelope` (Blast) deletes them, and `drop_remove_flag` removes the marker.
 
-At the defaults, 24 of the 573 test points need space and **1,261 voxels** are removed: 17,570 become **16,309**. 295 test points get less than 2 hours even without our building (walls that face away from the sun, or are shaded by other buildings). These numbers are in the stats table in 06_MASSING and as Detail attributes on `choose_voxels_to_remove`.
+At the defaults, 24 of the 573 test points need space and **1,261 voxels** are removed by the Rotterdam rule (17,570 would become 16,309; the Biergarten cut below removes more). 295 test points get less than 2 hours even without our building (walls that face away from the sun, or are shaded by other buildings). These numbers are in the stats table in 06_MASSING and as Detail attributes on `choose_voxels_to_remove`.
+
+**Biergarten.** The brief asks for as much sun as possible on the Biergarten from May to September. The box `04_VOLUME/protect_biergarten` is used as a proxy:
+
+```
+in_biergarten ──> biergarten_points ──> biergarten_sun_hours ──> choose_voxels_for_biergarten ──> inside_rotterdam_envelope
+                                           ▲    ▲    ▲                  ▲                    (the Blast deletes both sets)
+                          in_sun ──────────┘    │    │                  │
+                          in_buildings ─────────┘    │      choose_voxels_to_remove
+                          voxel_cubes ───────────────┘
+```
+
+1. `in_biergarten` (Object Merge) reads the box. `biergarten_points` (Wrangle) puts a test point every `bier_point_spacing` (3 m) on its top: **156 points**.
+2. `biergarten_sun_hours` (Wrangle) does the same test as `facade_sun_hours`, for every sunny hour from `bier_first_day` to `bier_last_day` (121 to 273 = 1 May to 30 Sep), every `bier_day_step` (7th) day: skip the hours the neighbours already shade, and for the others write down which of our voxels block the ray. `PREVIEW_BIERGARTEN_SHADE` shows the points (green = keeps its sun with the full volume, red = all blocked by us).
+3. `choose_voxels_for_biergarten` (Python) works like `choose_voxels_to_remove`: of the sun steps (point × hour) that our voxels still shade, it frees the cheapest one (fewest blocking voxels), checks again, and repeats until the shade from us is at most `bier_allowed_shade` (10 %) of the sun the Biergarten has without us. Voxels the Rotterdam rule removes count as gone. It marks `biergarten_remove`; `inside_rotterdam_envelope` now deletes `@rotterdam_remove==1 @biergarten_remove==1`, and `drop_remove_flag` removes both flags.
+
+At the defaults the full volume shades **54 %** of the Biergarten's sun (May to September). Getting that down to 10 % removes **7,812 voxels**: 17,570 become **8,497**. How strict to be is a design choice (`bier_allowed_shade`):
+
+| Allowed shade | Voxels removed for the Biergarten |
+|---|---|
+| 0 % | 11,382 |
+| 5 % | 10,159 |
+| 10 % (default) | 7,812 |
+| 25 % | 4,469 |
+| 50 % | 163 |
+
+The voxels that shade the Biergarten are mostly the low ones near it: after the cut, floors 1 to 7 have 109 to 289 voxels each and floors 11 to 19 about 550 to 610 each.
 
 **`PREVIEW_FACADE_POINTS`** (purple, display flag off) shows the test points as small spheres: grey = under the norm even without us, green = fine, orange = we had to give sun back. Turn on its display flag to see them.
 
@@ -355,7 +383,7 @@ in_volume ──> parking_only ──> parking_has_no_sun ──> envelope_and_p
 
 - `parking_only` (Blast) keeps only the parking levels of `in_volume` (`floor < 0`). The envelope does not touch them, because they are under the ground.
 - `parking_has_no_sun` (Wrangle) gives them `sun_hours` = 0 and `sun_ratio` = 0, so they have the same attributes as the other voxels.
-- `envelope_and_parking` (Merge) puts both together: 16,309 + 1,662 = **17,971 voxels**.
+- `envelope_and_parking` (Merge) puts both together: 8,497 + 1,662 = **10,159 voxels** (with the Biergarten cut at 10 %).
 - `colour_voxels` (Wrangle) colours the voxels above ground by `colour_mode` on CONTROLS: *type* keeps the colours from 04_VOLUME (beige above ground, blue bikes, gray cars), *sun ratio* (the default) goes from blue (no sun) to yellow (full sun). The parking levels keep their type colour in both modes.
 - **`OUT_BUILDING_VOXELS`** (Null) is the end of the chain: one point per voxel with `floor`, `orient`, `Cd`, `sun_hours`, `sun_ratio` and the groups `bike_parking` and `car_parking`.
 
@@ -384,13 +412,13 @@ Click the node and open the Geometry Spreadsheet (Points):
 | floors above ground | 20 | floors |
 | building height | 60 | m |
 | parking levels under ground | 3 | levels |
-| gross floor area above ground | 146,781 | m2 |
+| gross floor area above ground | 76,473 | m2 |
 | bike spaces | 5,248 | bikes |
 | car spaces | 332 | cars |
 | voxel size | 3 | m |
 | voxels above ground before envelope | 17,570 | voxels |
-| voxels above ground after envelope | 16,309 | voxels |
-| kept by envelope | 92.82 | % |
+| voxels above ground after envelope | 8,497 | voxels |
+| kept by envelope | 48.36 | % |
 | surrounding height (average within 1x our height) | 15.64 | m |
 | sun rule applies above | 23.46 | m |
 | sun rule applies (1 = yes) | 1 | |
@@ -398,6 +426,9 @@ Click the node and open the Geometry Spreadsheet (Points):
 | facades below the norm even without us | 295 | points |
 | facades that needed space | 24 | points |
 | voxels removed by the sun rule | 1,261 | voxels |
+| Biergarten: sun shaded by the full volume | 54.18 | % |
+| Biergarten: sun shaded after the cut | 9.99 | % |
+| voxels removed for the Biergarten | 7,812 | voxels |
 
 The footprint is smaller than the full volume because the envelope also removes some ground-floor voxels. The parking numbers do not change: the parking levels are not cut by the envelope.
 
@@ -428,7 +459,7 @@ in_building_voxels ──> find_neighbours ──> below_and_above ──> OUT_L
 | `nb_below`, `nb_above` | point number of the voxel straight under / over it, -1 = nothing there |
 | `vid` | the point number when the lattice was built. A check: if `vid` is not equal to `@ptnum`, the lists are wrong |
 
-At the defaults: of the 17,971 voxels, 11,880 have 6 face neighbours, 4,473 have 5, 1,153 have 4, 331 have 3, 109 have 2, 20 have 1 and 5 have none (cut loose by the envelope; growth through face neighbours never reaches them).
+At the defaults: of the 10,159 voxels, 5,357 have 6 face neighbours, 2,993 have 5, 1,208 have 4, 406 have 3, 151 have 2, 39 have 1 and 5 have none (cut loose by the envelope; growth through face neighbours never reaches them).
 
 **The rule: nothing may delete or reorder points between `OUT_LATTICE` and the growth.** The lists hold point numbers, so one deleted point makes them point to the wrong voxels. Mark voxels instead (an attribute like `i@used = 1`, or a group). An Object Merge keeps the order. In a Merge, put the lattice on the first input.
 
@@ -458,6 +489,7 @@ Everything below updates the whole model automatically. Most inputs are on `/obj
 | Hours of sun a neighbour keeps | `CONTROLS` → `rule_hours` | 2 = the rule of Rotterdam. Higher = smaller building |
 | How far we test | `CONTROLS` → `rule_distance_factor`, `rule_max_distance` | neighbours up to factor × `max_height`, but not farther than the maximum (m) |
 | Smallest wall that gets a test point | `CONTROLS` → `rule_min_wall_width` | in m; filters out slivers |
+| How much shade the Biergarten may get | `CONTROLS` → `bier_allowed_shade` | % of its May–Sep sun (without us) that our building may shade; 10 = strict, 50 = loose. Period and sampling: `bier_first_day`, `bier_last_day`, `bier_day_step`, `bier_point_spacing` |
 | Period of the sun score | `CONTROLS` → `first_day`, `last_day` | 50 to 50 = 19 Feb only (fast); 50 to 294 = 19 Feb to 21 Oct (slower) |
 
 Useful places to look in Houdini:

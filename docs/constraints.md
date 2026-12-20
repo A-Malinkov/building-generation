@@ -22,7 +22,7 @@ Source: course brief, TU Delft BK7956, 2026, pp. 8-9.
 | Address | Schiestraat 11, Rotterdam (51.9257613, 4.4748983), next to the Schieblock |
 | Railway | Runs along the north side of the site, to Rotterdam Centraal |
 | Plot | About 8,000 m2, excluding the Biergarten |
-| Keep clear | The Biergarten stays intact |
+| Keep clear | The Biergarten stays intact. Brief change (8 Dec 2026): it must get as much sun as possible May–Sep. In the model: box `04_VOLUME/protect_biergarten` (Kadaster S 4353 + S 4375, about 1,065 m²) and the Biergarten cut in `05_ENVELOPE` (`bier_allowed_shade`, default 10 % of its sun) |
 | Keep clear | Truck access to the back of the Schieblock stays open |
 
 Working area in this repo: 8,437 m2. It is built from the Kadaster parcels (about 8,266 m2, without the Biergarten) plus the low building by the tracks. Source: Kadaster BRK via PDOK, see the README.
