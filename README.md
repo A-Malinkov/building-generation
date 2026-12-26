@@ -2,7 +2,7 @@
 
 A procedural Houdini model of the building site at Schiestraat 11, Rotterdam, next to the Schieblock and the train tracks to Rotterdam Centraal.
 It loads the real ground and the real buildings around the site, and fills the plot with a grid of 3 × 3 × 3 m voxels, up to 14 floors (42 m).
-Then it cuts that volume back: existing structures and the Schiestraat truck route stay free, the neighbours keep their sun (Rotterdam's sunlight rule), and the Biergarten keeps at least 90 % of its summer sun. Parking levels go under the ground, every voxel gets a list of its neighbours, and the streets and railway are drawn in for the next step: growing the functions into the voxels.
+Then it cuts that volume back: existing structures and the Schiestraat truck route stay free, the neighbours keep their sun (Rotterdam's sunlight rule), and the Biergarten keeps at least 90 % of its summer sun. Parking levels go under the ground, every voxel gets a list of its neighbours, and the streets and railway are drawn in. Finally the programme of the brief grows into the voxels: housing, cafe, gym, care centre, supermarket, and a cinema with a park on its roof.
 
 Nothing is placed by hand. Change an input on `/obj/CONTROLS` (height, voxel size, grid angle, sunlight rule, Biergarten sun) and the whole model is generated again.
 
@@ -11,6 +11,8 @@ Nothing is placed by hand. Change an input on `/obj/CONTROLS` (height, voxel siz
 At the default settings: **5,690 voxels above ground (51,210 m²)** on 14 floors, plus 3 parking levels (3,296 bikes, 208 cars).
 
 ![Site plan at the default settings](docs/site_plan.png)
+
+![The programme grown into the building (09_GROWTH)](docs/growth_result.png)
 
 ---
 
@@ -29,6 +31,7 @@ At the default settings: **5,690 voxels above ground (51,210 m²)** on 14 floors
    - [06_MASSING: the building voxels](#06_massing-the-building-voxels)
    - [07_LATTICE: neighbours of every voxel](#07_lattice-neighbours-of-every-voxel)
    - [08_STREETS_AND_TRACKS: streets and railway](#08_streets_and_tracks-streets-and-railway-hand-drawn)
+   - [09_GROWTH: the programme in the voxels](#09_growth-the-programme-in-the-voxels)
 5. [Why 14 floors](#why-14-floors)
 6. [Changing the model](#changing-the-model)
 7. [Where the data comes from](#where-the-data-comes-from)
@@ -41,10 +44,11 @@ At the default settings: **5,690 voxels above ground (51,210 m²)** on 14 floors
 1. Install Houdini (made with Houdini 22.0, the free Apprentice version works and opens `.hipnc` files).
 2. Clone this repo, or download it as a ZIP.
 3. Open `voxels_on_site.hipnc` in Houdini.
-4. In the viewport you see:
+4. In the viewport you see (the growth takes about 15 seconds to cook):
    - the green ground (01_SITE),
    - the grey buildings around the site (02_SURROUNDINGS),
-   - the building voxels (06_MASSING): coloured by how much sun they get on 19 Feb (blue = shade, yellow = sun), with the working area outline in red and the protection boxes in orange. The three parking levels (bikes blue, cars gray) are under the ground: look from below or hide 01_SITE to see them.
+   - the building with its functions (09_GROWTH), one colour per function (see the table in [09_GROWTH](#09_growth-the-programme-in-the-voxels)). Drag *Growth Step* on `CONTROLS` → *09 Growth* to watch it grow.
+   - 06_MASSING (the voxels coloured by sun, the working area in red, the protection boxes in orange, the parking levels under the ground) is hidden; turn on its display flag to see it.
    - the streets (grey) and the railway (brown) as flat stripes (08_STREETS_AND_TRACKS).
 5. All inputs are on one node, `/obj/CONTROLS`. Click it and open its parameters: voxel size, height, grid angle, parking levels, the sunlight rule, the Biergarten, colours. Change a value and everything updates.
 6. The first time, loading takes a few seconds: Houdini reads the 27 MB height map and turns it into 160,000 polygons.
@@ -68,6 +72,7 @@ docs/
   constraints.md                  numbers and constraints: course brief, the sunlight rule, zoning, our own assumptions, with sources
   building_overview.png           the building at the default settings (Houdini viewport)
   site_plan.png                   site plan drawn from the model: plot, protection boxes, Biergarten, streets, floors
+  growth_result.png               the functions grown into the building (09_GROWTH)
   site_sync_check.png             check that the height map lines up with the 3D BAG buildings
 ```
 
@@ -91,7 +96,7 @@ To go from Houdini to RD: `RD x = 92247.5 + X`, `RD y = 437869.7 − Z`.
 
 ## How the model works
 
-The file has nine objects at `/obj`: the `CONTROLS` node and eight stages, numbered in the order they run. Each stage ends in an `OUT_...` null node, and the next stage reads that node with an Object Merge. (05_ENVELOPE and 06_MASSING also read a few inner nodes of 04_VOLUME: `plot_volume`, `working_area`, `all_protected_boxes`.)
+The file has ten objects at `/obj`: the `CONTROLS` node and nine stages, numbered in the order they run. Each stage ends in an `OUT_...` null node, and the next stage reads that node with an Object Merge. (05_ENVELOPE and 06_MASSING also read a few inner nodes of 04_VOLUME: `plot_volume`, `working_area`, `all_protected_boxes`.)
 
 ```
 /obj/CONTROLS          every input of the model (spare parameters)
@@ -103,6 +108,7 @@ The file has nine objects at `/obj`: the `CONTROLS` node and eight stages, numbe
 /obj/06_MASSING        envelope + parking = building voxels, stats -> OUT_BUILDING_VOXELS
 /obj/07_LATTICE        neighbours of every voxel (for the growth)  -> OUT_LATTICE
 /obj/08_STREETS_AND_TRACKS  hand-drawn streets and railway       -> OUT_STREETS, OUT_TRACKS
+/obj/09_GROWTH         the programme grown into the voxels (WS5)   -> OUT_GROWN
 ```
 
 Colours in the networks: **yellow** = input (a file, an Object Merge, a curve, a box), **blue** = an `OUT_` node (read by the next stage), **purple** = preview only (nothing downstream reads it).
@@ -134,8 +140,16 @@ Every object has a sticky note and coloured boxes that say what the nodes do.
 | | `bier_first_day`, `bier_last_day`, `bier_day_step`, `bier_point_spacing` | 121, 273, 7, 3 m | period (1 May – 30 Sep) and sampling of the Biergarten test |
 | 06 Massing | `colour_mode` | sun ratio | colour the voxels by type or by sun ratio |
 | | `area_per_bike`, `area_per_car` | 0.95, 30 m² | gross area per parking space |
+| 09 Growth | `growth_step` | 779 | iterations of the growth loop; 779 = finished. Lower to watch it grow |
+| | `growth_show_free`, `growth_colour_by` | off, function | show the free voxels; colour by function or by light |
+| | `cinema_x`, `cinema_z`, `cinema_floors` | 12, 8, 3 voxels | size of the cinema (36 × 24 m, 9 m high) |
+| | `cinema_top_floor` | 10 | the cinema may stand on floor 0 up to this floor |
+| | `open_courtyard` | on | park on the cinema roof, open to the sky above it |
+| | `growth_neighbourhood` | Moore (26) | which neighbours a function grows into: `nb_moore` or `nb_face` (Von Neumann, 6) |
+| | `growth_fill` | on | after the growth, free voxels become gallery / arcade (floors 0–1) or storage / technical |
+| | `light_depth` | 5 | daylight reaches this many voxels deep from the facade |
 
-Not everything is on CONTROLS. The working area outline and the protection boxes are still edited in 04_VOLUME (see [Changing the model](#changing-the-model)), and the colours are still in the code.
+Not everything is on CONTROLS. The working area outline and the protection boxes are still edited in 04_VOLUME (see [Changing the model](#changing-the-model)), the programme is the table in `09_GROWTH/create_attr_detail`, and some colours are still in the code.
 
 ### 01_SITE: the ground
 
@@ -495,6 +509,59 @@ schiestraat_line ───> tag_schiestraat ────┴──> all_streets �
 - `stripes` turns the lines into flat stripes of their width; **`PREVIEW_STREETS_AND_TRACKS`** (purple) is display only.
 - Schiestraat runs through the plot today. The building can stand over it: `04_VOLUME/protect_schiestraat` keeps the two floors above the street free for trucks.
 
+
+### 09_GROWTH: the programme in the voxels
+
+This stage places the programme of the brief in the building voxels. It is built on the **WS5 growing-algorithm template** (`start_sim_03.hipnc`, `obj/GrowingTiles`): the node names, attributes and the growth loop are the template's, and only the parts the template leaves open (the score and the rules) are ours. Each node says in its code which workshop it comes from.
+
+```
+in_lattice ──> distance_to_street_and_train ──> create_attrs_pts ──> create_attr_detail
+  in_streets ──┘   in_tracks ──┘                                          │
+                                                                          ▼
+depth_inside_building ──> cinema_and_park ──> depth_after_courtyard ──> light ──> criteria_range ──> score_weighted_sum
+                                                                                                         │
+find_max_grp ──> starting_points ──> [ foreach_begin1 ──> find_new_points ──> add_points_to_taken ──> foreach_end1 ] ──> leftovers ──> OUT_GROWN
+                                                                                                                                  ├──> growth_stats
+                                                                                                    preview (purple): colour_by_program ──> copytopoints1 ──> PREVIEW_GROWTH
+```
+
+| Node | From | What it does |
+|---|---|---|
+| `in_lattice`, `in_streets`, `in_tracks` | | read `07_LATTICE/OUT_LATTICE` and the drawn lines of 08 |
+| `distance_to_street_and_train` | WS6 *Distance_to_Curves* (`xyzdist`) | distance to the streets and the railway, and the train noise (−3 dB per doubling of the distance, 75 dB at 10 m) |
+| `create_attrs_pts` | WS5 template | every voxel gets `program` (−1 = none), `id`, `origin` (its starting point) and `taken` |
+| `create_attr_detail` | WS5 template | **the programme**: one column per function with its area, number of starting points (`allowed_starts`), floors, minimum light and weights; `needed_voxels` = area / 9 m² |
+| `depth_inside_building` | new | how deep inside the building a voxel is: 1 = on the facade, 2 = behind it, … |
+| `cinema_and_park` | new | puts the cinema (12 × 8 × 3 voxels) in the darkest free block (largest total depth), the park on its roof, and keeps everything above the park open to the sky |
+| `depth_after_courtyard`, `light` | new | depth again, now with the courtyard open; `light` = `sun_ratio` (05) × how far daylight gets in (full on the facade, none deeper than `light_depth`) |
+| `criteria_range`, `score_weighted_sum` | WS5 *Weighted sum vs weighted product*, `fit()` from WS3 | criteria low, high, street, quiet, light, dark, each normalised to 0–1; `score` per function = Σ weight × criterion; −1 where the function may not go (wrong floor, too little light) |
+| `find_max_grp` | WS5 template | sorts the voxels from best to worst score for every function (`argsort`, `reorder`, `reverse`) |
+| `starting_points` | WS5 template | takes the best free voxels as starting points; the starting points of one function are at least 15 m apart |
+| `foreach_begin1` … `foreach_end1` | WS5 template (For-Each, feedback) | one iteration = one growth step; the number of iterations is `growth_step` |
+| `find_new_points` | WS5 template | for every starting point (origin): the free neighbour of its voxels with the highest score (`nb_moore` = Moore, `nb_face` = Von Neumann, from 07), not already chosen this step (`cache_pts`); a function stops at its `needed_voxels` |
+| `add_points_to_taken` | WS5 template | marks the chosen voxels `taken`, with the program and origin of their group |
+| `leftovers` | new | when nothing grows any more: the free voxels become gallery / arcade (floors 0–1) or storage / technical |
+| `growth_stats` | new | table, one row per function: voxels, needed, area, average floor, average light |
+| `colour_by_program`, `copytopoints1`, `PREVIEW_GROWTH` | WS5 template (boxes on the taken voxels) | preview, one colour per function |
+
+The programme (in `create_attr_detail`) and the result at the defaults:
+
+| Function | Colour | Area in the brief | Starts | Floors | Voxels / needed |
+|---|---|---|---|---|---|
+| senior housing | orange | 200 × 65 m² | 3 | 0–5 | **1,031 / 1,445** |
+| student housing | blue | 400 × 30 m² | 4 | 2+ | 1,334 / 1,334 |
+| starter housing | green | 300 × 62 m² | 5 | 2+ | 2,067 / 2,067 |
+| cafe | pink | 450 m² | 1 | 0–1 | **17 / 50** |
+| gym | purple | 1,000 m² | 1 | 0–3 | 107 / 112 |
+| care centre | yellow | 700 m² | 1 | 0–1 | **15 / 78** |
+| supermarket | dark red | 1,500 m² | 1 | 0–1 | 167 / 167 |
+| cinema + roof park | teal + dark green | 12 × 8 × 3 voxels | placed | 0–10 | 288 + 96 |
+| gallery / arcade, storage / technical | light pink, grey-brown | the leftovers | | | 1 + 480 |
+
+The growth finishes after 779 steps. Senior housing, the cafe and the care centre do not reach their area: they want the low floors, and the Biergarten cut leaves only a thin strip there, which they share.
+
+**`OUT_GROWN`** has every lattice voxel, in the same order, with `taken`, `program` (the index in the detail attribute `program_names`), `origin`, `score`, `light`, `depth`, `dist_street`, `dist_train` and `noise_db`.
+
 ---
 
 ## Why 14 floors
@@ -538,6 +605,9 @@ Everything below updates the whole model automatically. Most inputs are on `/obj
 | Smallest wall that gets a test point | `CONTROLS` → `rule_min_wall_width` | in m; filters out slivers |
 | How much sun the Biergarten keeps | `CONTROLS` → `bier_sun_kept` | % of its May–Sep sun (without us) that it must keep; 100 = no shade from us at all, 90 = the default, 50 = loose. Period and sampling: `bier_first_day`, `bier_last_day`, `bier_day_step`, `bier_point_spacing` |
 | Period of the sun score | `CONTROLS` → `first_day`, `last_day` | 50 to 50 = 19 Feb only (fast); 50 to 294 = 19 Feb to 21 Oct (slower) |
+| The programme | `09_GROWTH/create_attr_detail` | one column per function: area, starting points, floors, minimum light, weights, colour. To add a function, add a value to every row. |
+| Watch the growth | `CONTROLS` → `growth_step` | 0 = only the starting points; every step each starting point takes one voxel |
+| The cinema | `CONTROLS` → `cinema_x`, `cinema_z`, `cinema_floors`, `cinema_top_floor`, `open_courtyard` | size, highest floor, and the park with open sky on top |
 
 Useful places to look in Houdini:
 
@@ -545,7 +615,8 @@ Useful places to look in Houdini:
 - **Rule check**: turn on the display flag of `PREVIEW_FACADE_POINTS` in 05_ENVELOPE to see the test points. The *Detail* view of `OUT_ENVELOPE` shows how many were tested.
 - **Maximum volume**: turn on the display flag of `PREVIEW_VOLUME` in 04_VOLUME to see the voxels before the envelope.
 - **Neighbours**: click `OUT_LATTICE` in 07_LATTICE and choose *Points* to see `nb_face`, `nb_moore` and the other attributes.
-- **Frame the building**: select `06_MASSING` at `/obj` level and press **F** in the viewport.
+- **Growth**: click `growth_stats` in 09_GROWTH for the table per function, or `OUT_GROWN` for every voxel. *Colour By* light on CONTROLS shows the light the functions use.
+- **Frame the building**: select `09_GROWTH` at `/obj` level and press **F** in the viewport.
 
 ---
 
@@ -560,6 +631,7 @@ Useful places to look in Houdini:
 | Working area, Biergarten | Kadaster cadastral parcels (BRK, via PDOK) for the plot and the Biergarten; BGT (large-scale topography, via PDOK) for the car ramp and the parking lot. |
 | Streets and railway | Drawn by eye on the 3D BAG roofs and checked against the PDOK address points (Locatieserver). |
 | `docs/*.png` | Made from the model itself (Houdini viewport, and a plan drawn from its geometry). |
+| Growth method (09_GROWTH) | BK7956 workshops: WS5 growing-algorithm template and *Weighted sum vs weighted product* (J. Althuis, 2023), WS6 distance to curves, WS3 normalising with `fit()`. |
 
 ---
 
@@ -578,4 +650,7 @@ Useful places to look in Houdini:
 - The envelope can leave a few voxels with no face neighbour (floating). Growth through face neighbours never reaches them.
 - The envelope tests 21 Sep. The sun score uses the days on CONTROLS (19 Feb by default) and ignores shadows from our own voxels.
 - The neighbour lists of 07_LATTICE are point numbers. They are only right while nothing deletes or reorders points after `OUT_LATTICE`. Check `vid` against `@ptnum`.
+- The growth takes the best neighbour of every starting point, one step at a time (the WS5 method). It does not look ahead, so a function can be boxed in by others and stop short of its area.
+- `light` in 09 is an estimate: the sun from outside (05) times the distance to the facade. It does not trace rays through our own building.
+- The train noise is a simple line-source formula from the drawn centre line, not a noise map.
 - Zoning, height limits, aviation, railway and wind rules are written down in `docs/constraints.md`, but they are **not enforced** in the model. The default height of 42 m is within the 39–45 m that the zoning plan gives for the spoorstrook (see section 3 there).
