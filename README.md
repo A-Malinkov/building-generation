@@ -65,6 +65,8 @@ data/
   schieblock.TIF                  height map of the ground (AHN, 0.5 m pixels), given by the course
   surroundings_3dbag.obj          3D BAG buildings within 400 m of the site, made from the files below
   SunEarthTools_AnnualSunPath_2019_1575987141211.csv   sun position for every hour of the year in Rotterdam (SunEarthTools)
+  program.csv                     the programme of 09_GROWTH: one row per function (area, starts, floors, minimum light, weights, colour)
+  program_relations.csv           how strongly the functions want to be next to each other, 0-5 (bubble diagram, WS3)
   3dbag/
     page_000.json ... page_011.json   3D BAG data (CityJSON) as downloaded from the 3D BAG API
     convert_3dbag_to_obj.py          script that turns these pages into surroundings_3dbag.obj
@@ -140,7 +142,7 @@ Every object has a sticky note and coloured boxes that say what the nodes do.
 | | `bier_first_day`, `bier_last_day`, `bier_day_step`, `bier_point_spacing` | 121, 273, 7, 3 m | period (1 May – 30 Sep) and sampling of the Biergarten test |
 | 06 Massing | `colour_mode` | sun ratio | colour the voxels by type or by sun ratio |
 | | `area_per_bike`, `area_per_car` | 0.95, 30 m² | gross area per parking space |
-| 09 Growth | `growth_step` | 779 | iterations of the growth loop; 779 = finished. Lower to watch it grow |
+| 09 Growth | `growth_step` | 3000 | most iterations of the growth loop; it stops by itself when done (461 steps at the defaults). Lower to watch it grow |
 | | `growth_show_free`, `growth_colour_by` | off, function | show the free voxels; colour by function or by light |
 | | `cinema_x`, `cinema_z`, `cinema_floors` | 12, 8, 3 voxels | size of the cinema (36 × 24 m, 9 m high) |
 | | `cinema_top_floor` | 10 | the cinema may stand on floor 0 up to this floor |
@@ -148,8 +150,11 @@ Every object has a sticky note and coloured boxes that say what the nodes do.
 | | `growth_neighbourhood` | Moore (26) | which neighbours a function grows into: `nb_moore` or `nb_face` (Von Neumann, 6) |
 | | `growth_fill` | on | after the growth, free voxels become gallery / arcade (floors 0–1) or storage / technical |
 | | `light_depth` | 5 | daylight reaches this many voxels deep from the facade |
+| | `w_relation` | 0.5 | bonus for a voxel next to a related function: weight × strongest relation (0–1); 0 = off |
+| | `growth_new_parts` | on | a starting point that is boxed in starts a new part at the best free voxel of its function |
+| | `growth_max_over` | 10 % | a function may grow this much over its area, but only once no function below its area can grow |
 
-Not everything is on CONTROLS. The working area outline and the protection boxes are still edited in 04_VOLUME (see [Changing the model](#changing-the-model)), the programme is the table in `09_GROWTH/create_attr_detail`, and some colours are still in the code.
+Not everything is on CONTROLS. The working area outline and the protection boxes are still edited in 04_VOLUME (see [Changing the model](#changing-the-model)), the programme is in `data/program.csv` and `data/program_relations.csv`, and some colours are still in the code.
 
 ### 01_SITE: the ground
 
@@ -516,7 +521,8 @@ This stage places the programme of the brief in the building voxels. It is built
 
 ```
 in_lattice ──> distance_to_street_and_train ──> create_attrs_pts ──> create_attr_detail
-  in_streets ──┘   in_tracks ──┘                                          │
+  in_streets ──┘   in_tracks ──┘                     program_import ──────┤
+                                 relations_import ──> write_weights_into_array_attr ──┤
                                                                           ▼
 depth_inside_building ──> cinema_and_park ──> depth_after_courtyard ──> light ──> criteria_range ──> score_weighted_sum
                                                                                                          │
@@ -530,35 +536,36 @@ find_max_grp ──> starting_points ──> [ foreach_begin1 ──> find_new_p
 | `in_lattice`, `in_streets`, `in_tracks` | | read `07_LATTICE/OUT_LATTICE` and the drawn lines of 08 |
 | `distance_to_street_and_train` | WS6 *Distance_to_Curves* (`xyzdist`) | distance to the streets and the railway, and the train noise (−3 dB per doubling of the distance, 75 dB at 10 m) |
 | `create_attrs_pts` | WS5 template | every voxel gets `program` (−1 = none), `id`, `origin` (its starting point) and `taken` |
-| `create_attr_detail` | WS5 template | **the programme**: one column per function with its area, number of starting points (`allowed_starts`), floors, minimum light and weights; `needed_voxels` = area / 9 m² |
+| `program_import`, `relations_import`, `write_weights_into_array_attr` | WS3 *CSV_import*, *weights_import* and its wrangle | read `data/program.csv` (one point per function) and `data/program_relations.csv` (strengths 0–5 → 0–1) |
+| `create_attr_detail` | WS5 template | **the programme** as detail arrays: per function its area, number of starting points (`allowed_starts`), floors, minimum light and weights; `needed_voxels` = area / 9 m²; the relations as one row per function, `relations_<function>` |
 | `depth_inside_building` | new | how deep inside the building a voxel is: 1 = on the facade, 2 = behind it, … |
 | `cinema_and_park` | new | puts the cinema (12 × 8 × 3 voxels) in the darkest free block (largest total depth), the park on its roof, and keeps everything above the park open to the sky |
 | `depth_after_courtyard`, `light` | new | depth again, now with the courtyard open; `light` = `sun_ratio` (05) × how far daylight gets in (full on the facade, none deeper than `light_depth`) |
 | `criteria_range`, `score_weighted_sum` | WS5 *Weighted sum vs weighted product*, `fit()` from WS3 | criteria low, high, street, quiet, light, dark, each normalised to 0–1; `score` per function = Σ weight × criterion; −1 where the function may not go (wrong floor, too little light) |
 | `find_max_grp` | WS5 template | sorts the voxels from best to worst score for every function (`argsort`, `reorder`, `reverse`) |
-| `starting_points` | WS5 template | takes the best free voxels as starting points; the starting points of one function are at least 15 m apart |
-| `foreach_begin1` … `foreach_end1` | WS5 template (For-Each, feedback) | one iteration = one growth step; the number of iterations is `growth_step` |
-| `find_new_points` | WS5 template | for every starting point (origin): the free neighbour of its voxels with the highest score (`nb_moore` = Moore, `nb_face` = Von Neumann, from 07), not already chosen this step (`cache_pts`); a function stops at its `needed_voxels` |
+| `starting_points` | WS5 template | takes the best free voxels as starting points; the starting points of one function are at least 15 m apart; sets `growth_done` = 0 |
+| `foreach_begin1` … `foreach_end1` | WS5 template (For-Each, feedback) | one iteration = one growth step; it stops when `growth_done` = 1 (Stop Attribute), at most `growth_step` iterations |
+| `find_new_points` | WS5 template | for every starting point (origin): the free neighbour of its voxels with the highest score + `w_relation` × the strongest relation to the functions touching it (`nb_moore` = Moore, `nb_face` = Von Neumann, from 07), not already chosen this step (`cache_pts`). A boxed-in origin starts a new part at the best free voxel of its function with room to grow. A function grows to its `needed_voxels`, and on to `growth_max_over` % more only in a step where no function below its area found a voxel. `growth_done` = 1 when every function has its area or nothing grew |
 | `add_points_to_taken` | WS5 template | marks the chosen voxels `taken`, with the program and origin of their group |
 | `leftovers` | new | when nothing grows any more: the free voxels become gallery / arcade (floors 0–1) or storage / technical |
-| `growth_stats` | new | table, one row per function: voxels, needed, area, average floor, average light |
+| `growth_stats` | new | table, one row per function: voxels, needed, most (needed + `growth_max_over`), parts (starting points + new parts), area, average floor, average light |
 | `colour_by_program`, `copytopoints1`, `PREVIEW_GROWTH` | WS5 template (boxes on the taken voxels) | preview, one colour per function |
 
-The programme (in `create_attr_detail`) and the result at the defaults:
+The programme (in `data/program.csv`) and the result at the defaults:
 
 | Function | Colour | Area in the brief | Starts | Floors | Voxels / needed |
 |---|---|---|---|---|---|
-| senior housing | orange | 200 × 65 m² | 3 | 0–5 | **1,031 / 1,445** |
-| student housing | blue | 400 × 30 m² | 4 | 2+ | 1,334 / 1,334 |
+| senior housing | orange | 200 × 65 m² | 3 | 0–8 | **1,361 / 1,445** |
+| student housing | blue | 400 × 30 m² | 4 | 2+ | 1,359 / 1,334 |
 | starter housing | green | 300 × 62 m² | 5 | 2+ | 2,067 / 2,067 |
-| cafe | pink | 450 m² | 1 | 0–1 | **17 / 50** |
-| gym | purple | 1,000 m² | 1 | 0–3 | 107 / 112 |
-| care centre | yellow | 700 m² | 1 | 0–1 | **15 / 78** |
+| cafe | pink | 450 m² | 1 | 0–1 | 50 / 50 |
+| gym | purple | 1,000 m² | 1 | 0–3 | 112 / 112 |
+| care centre | yellow | 700 m² | 1 | 0–1 | 78 / 78 |
 | supermarket | dark red | 1,500 m² | 1 | 0–1 | 167 / 167 |
 | cinema + roof park | teal + dark green | 12 × 8 × 3 voxels | placed | 0–10 | 288 + 96 |
-| gallery / arcade, storage / technical | light pink, grey-brown | the leftovers | | | 1 + 480 |
+| gallery / arcade, storage / technical | light pink, grey-brown | the leftovers | | | 1 + 24 |
 
-The growth finishes after 779 steps. Senior housing, the cafe and the care centre do not reach their area: they want the low floors, and the Biergarten cut leaves only a thin strip there, which they share.
+The growth stops by itself after 461 steps. Only senior housing does not reach its area (94 %): the building is full, with no free voxels and only 24 leftovers. Senior housing may use floors 0–8 with a minimum light of 0.15. With floors 0–5 and 0.20 it could use only 1,189 voxels in the whole building. Students go 25 voxels over their area, at the end, when senior housing can no longer grow.
 
 **`OUT_GROWN`** has every lattice voxel, in the same order, with `taken`, `program` (the index in the detail attribute `program_names`), `origin`, `score`, `light`, `depth`, `dist_street`, `dist_train` and `noise_db`.
 
@@ -605,8 +612,10 @@ Everything below updates the whole model automatically. Most inputs are on `/obj
 | Smallest wall that gets a test point | `CONTROLS` → `rule_min_wall_width` | in m; filters out slivers |
 | How much sun the Biergarten keeps | `CONTROLS` → `bier_sun_kept` | % of its May–Sep sun (without us) that it must keep; 100 = no shade from us at all, 90 = the default, 50 = loose. Period and sampling: `bier_first_day`, `bier_last_day`, `bier_day_step`, `bier_point_spacing` |
 | Period of the sun score | `CONTROLS` → `first_day`, `last_day` | 50 to 50 = 19 Feb only (fast); 50 to 294 = 19 Feb to 21 Oct (slower) |
-| The programme | `09_GROWTH/create_attr_detail` | one column per function: area, starting points, floors, minimum light, weights, colour. To add a function, add a value to every row. |
-| Watch the growth | `CONTROLS` → `growth_step` | 0 = only the starting points; every step each starting point takes one voxel |
+| The programme | `data/program.csv` | one row per function: area, starting points, floors, minimum light, weights, colour. To add a function, add a row here and a row and a column in `data/program_relations.csv`, in the same order. |
+| How functions attract each other | `data/program_relations.csv`, `CONTROLS` → `w_relation` | strength 0–5 for every pair (the same both ways); `w_relation` = how much it counts, 0 = off |
+| Overshoot, new parts | `CONTROLS` → `growth_max_over`, `growth_new_parts` | % a function may grow over its area; whether a boxed-in starting point starts a new part |
+| Watch the growth | `CONTROLS` → `growth_step` | 0 = only the starting points; every step each starting point takes one voxel; the loop stops by itself when the growth is done |
 | The cinema | `CONTROLS` → `cinema_x`, `cinema_z`, `cinema_floors`, `cinema_top_floor`, `open_courtyard` | size, highest floor, and the park with open sky on top |
 
 Useful places to look in Houdini:
@@ -631,7 +640,8 @@ Useful places to look in Houdini:
 | Working area, Biergarten | Kadaster cadastral parcels (BRK, via PDOK) for the plot and the Biergarten; BGT (large-scale topography, via PDOK) for the car ramp and the parking lot. |
 | Streets and railway | Drawn by eye on the 3D BAG roofs and checked against the PDOK address points (Locatieserver). |
 | `docs/*.png` | Made from the model itself (Houdini viewport, and a plan drawn from its geometry). |
-| Growth method (09_GROWTH) | BK7956 workshops: WS5 growing-algorithm template and *Weighted sum vs weighted product* (J. Althuis, 2023), WS6 distance to curves, WS3 normalising with `fit()`. |
+| Growth method (09_GROWTH) | BK7956 workshops: WS5 growing-algorithm template and *Weighted sum vs weighted product* (J. Althuis, 2023), WS6 distance to curves, WS3 normalising with `fit()` and reading CSVs with `tableimport`. |
+| `program.csv`, `program_relations.csv` | Our own, from the brief (areas, syllabus pp. 8–9 and the change of 8 Dec 2026). The relations for cinema, roof park, gallery and storage are estimates. |
 
 ---
 
@@ -650,7 +660,7 @@ Useful places to look in Houdini:
 - The envelope can leave a few voxels with no face neighbour (floating). Growth through face neighbours never reaches them.
 - The envelope tests 21 Sep. The sun score uses the days on CONTROLS (19 Feb by default) and ignores shadows from our own voxels.
 - The neighbour lists of 07_LATTICE are point numbers. They are only right while nothing deletes or reorders points after `OUT_LATTICE`. Check `vid` against `@ptnum`.
-- The growth takes the best neighbour of every starting point, one step at a time (the WS5 method). It does not look ahead, so a function can be boxed in by others and stop short of its area.
+- The growth takes the best neighbour of every starting point, one step at a time (the WS5 method). It does not look ahead. A boxed-in starting point starts a new part elsewhere, so a function can end up in several pieces, and it still stops short when the building is full.
 - `light` in 09 is an estimate: the sun from outside (05) times the distance to the facade. It does not trace rays through our own building.
 - The train noise is a simple line-source formula from the drawn centre line, not a noise map.
 - Zoning, height limits, aviation, railway and wind rules are written down in `docs/constraints.md`, but they are **not enforced** in the model. The default height of 42 m is within the 39–45 m that the zoning plan gives for the spoorstrook (see section 3 there).
